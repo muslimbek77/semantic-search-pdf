@@ -3,7 +3,9 @@ import json
 import os
 import tempfile
 import threading
+from collections import Counter, defaultdict
 from contextlib import contextmanager
+from math import log
 from pathlib import Path
 import numpy as np
 from django.conf import settings
@@ -11,6 +13,7 @@ from django.db.models import Q
 from django.utils import timezone
 from documents.models import Document, PageChunk
 from .embedding_service import embed_passages, embed_query, embedding_dimension
+from .query_expander import expand_uzbek_query, tokenize
 
 _LOCK = threading.RLock()
 _LOCK_STATE = threading.local()
@@ -123,6 +126,34 @@ def _read_index():
         return None
     return index, mapping, metadata
 
+def _bm25_rank(chunks: list[PageChunk], query: str, limit: int) -> list[int]:
+    """Rank chunks lexically using BM25 over an Uzbek synonym-expanded query."""
+    query_terms = list(dict.fromkeys(term for term in tokenize(expand_uzbek_query(query)) if len(term) > 1))
+    if not chunks or not query_terms:
+        return []
+
+    tokenized = [tokenize(chunk.content) for chunk in chunks]
+    lengths = [len(tokens) for tokens in tokenized]
+    average_length = sum(lengths) / max(len(lengths), 1)
+    document_frequency = Counter(token for tokens in tokenized for token in set(tokens))
+    scores = []
+    k1, b = 1.2, 0.75
+    for chunk, tokens, length in zip(chunks, tokenized, lengths):
+        frequencies = Counter(tokens)
+        score = 0.0
+        for term in query_terms:
+            frequency = frequencies.get(term, 0)
+            if not frequency:
+                continue
+            df = document_frequency[term]
+            inverse_frequency = log(1 + (len(chunks) - df + 0.5) / (df + 0.5))
+            denominator = frequency + k1 * (1 - b + b * length / max(average_length, 1))
+            score += inverse_frequency * frequency * (k1 + 1) / denominator
+        if score > 0:
+            scores.append((chunk.id, score))
+    scores.sort(key=lambda item: (-item[1], item[0]))
+    return [chunk_id for chunk_id, _ in scores[:max(limit * 5, 50)]]
+
 def search(query: str, limit: int = 10) -> list[dict]:
     """Return top matching ready chunks with raw cosine scores."""
     if not PageChunk.objects.filter(document__status=Document.Status.READY).exists():
@@ -142,10 +173,31 @@ def search(query: str, limit: int = 10) -> list[dict]:
         vector = np.asarray(embed_query(query), dtype="float32")
         faiss = _faiss()
         faiss.normalize_L2(vector)
-        scores, ids = index.search(vector, min(limit, index.ntotal))
-        valid_ids = [(float(score), mapping[int(i)]) for score, i in zip(scores[0], ids[0]) if i >= 0]
-        rows = {c.id: c for c in PageChunk.objects.filter(id__in=[cid for _, cid in valid_ids], document__status=Document.Status.READY).select_related("document")}
-        return [{"chunk": rows[cid], "score": score} for score, cid in valid_ids if cid in rows]
+        ready_chunks = list(PageChunk.objects.filter(document__status=Document.Status.READY).select_related("document").order_by("id"))
+        search_count = min(max(limit * 5, 50), index.ntotal)
+        scores, ids = index.search(vector, search_count)
+        dense_ids = [(float(score), mapping[int(vector_id)]) for score, vector_id in zip(scores[0], ids[0]) if vector_id >= 0]
+        dense_rank = {chunk_id: rank for rank, (_, chunk_id) in enumerate(dense_ids, start=1)}
+        bm25_ids = _bm25_rank(ready_chunks, query, limit)
+        bm25_rank = {chunk_id: rank for rank, chunk_id in enumerate(bm25_ids, start=1)}
+
+        # Reciprocal Rank Fusion combines E5 semantic candidates with lexical
+        # candidates from locally expanded Uzbek synonyms; neither score is altered.
+        fused = defaultdict(float)
+        for chunk_id, rank in dense_rank.items():
+            fused[chunk_id] += 1 / (60 + rank)
+        for chunk_id, rank in bm25_rank.items():
+            fused[chunk_id] += 1 / (60 + rank)
+
+        vector_ids = {chunk_id: vector_id for vector_id, chunk_id in enumerate(mapping)}
+        raw_scores = {chunk_id: score for score, chunk_id in dense_ids}
+        for chunk_id in fused:
+            if chunk_id not in raw_scores and chunk_id in vector_ids:
+                stored_vector = index.reconstruct(vector_ids[chunk_id])
+                raw_scores[chunk_id] = float(np.dot(vector[0], stored_vector))
+        rows = {chunk.id: chunk for chunk in ready_chunks if chunk.id in fused}
+        ordered_ids = sorted(fused, key=lambda chunk_id: (-fused[chunk_id], -raw_scores.get(chunk_id, -1.0), chunk_id))[:limit]
+        return [{"chunk": rows[chunk_id], "score": raw_scores[chunk_id]} for chunk_id in ordered_ids if chunk_id in rows]
 
 def remove_document_vectors(document_id: int):
     """Rebuild from remaining ready chunks after the document is deleted."""

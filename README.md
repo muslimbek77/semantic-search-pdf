@@ -63,7 +63,7 @@ Birinchi PDF qayta ishlanishida model yuklanadi; worker tayyor holatga o'tguncha
 
 Asosiy sahifada faylni tashlang yoki **Fayl tanlash** tugmasidan foydalaning. Faqat haqiqiy PDF va 25 MB gacha fayl qabul qilinadi. Bir xil tarkibli fayl SHA-256 orqali aniqlanadi. Skan hujjatda tanlanadigan matn bo'lmasa hujjat **Xatolik** holatiga o'tadi; xabarda OCR kerakligi aytiladi. Hozir Tesseract OCR yoqilmagan.
 
-Qidiruv faqat **Tayyor** hujjatlarni ko'radi. Natija eng ko'p 10 ta matn bo'lagi bo'yicha o'xshashlik kamayish tartibida ko'rsatiladi. Hujjat nomi PDF'ni tegishli `#page=` sahifasiga ochadi (brauzer PDF ko'ruvchisi qo'llasa).
+Qidiruv faqat **Tayyor** hujjatlarni ko'radi. E5 vektor o'xshashligi va sinonimlar bilan kengaytirilgan BM25 atama mosligi RRF usulida birlashtirilib, eng ko'p 10 ta bo'lak qaytariladi. Shu sabab natijalar tartibi ko'rsatilgan xom cosine foizidan farq qilishi mumkin; foiz E5 modelining haqiqiy o'xshashlik ballidir. Hujjat nomi PDF'ni tegishli `#page=` sahifasiga ochadi (brauzer PDF ko'ruvchisi qo'llasa).
 
 API:
 
@@ -88,7 +88,7 @@ Browser (Django Templates + JS)
   │                                ├── PyMuPDF → sahifalar → chunker
   │                                ├── E5 local model → normalized vectors
   │                                └── FAISS IndexFlatIP → vector_store/
-  └── query ── E5 query vector ── FAISS top 10 ── PageChunk
+  └── query ── E5 + FAISS candidates ── BM25 Uzbek synonym terms ── RRF ── PageChunk
 ```
 
 `config/` Django/Celery sozlamalarini, `documents/services/` PDF, chunk, embedding va indeks xizmatlarini, `documents/templates/` Uzbek sahifalarni saqlaydi. SQLite ma'lumotlar bazasi va yuklangan fayllar loyiha ichida, `vector_store/` FAISS indeksi va ID mosligini saqlaydi. Docker konteynerlar umumiy volume ulashadi. Indeks yangilanishlari atomik fayl almashtirish va jarayonlararo lock bilan himoyalangan; yo'qolgan yoki yaroqsiz indeks bazadagi tayyor bo'laklardan qayta tuziladi. Docker runtime tasvirida compiler vositalari yo'q; Gunicorn bitta worker bilan ishlaydi, chunki har bir web worker E5 modelining alohida nusxasini RAM'ga yuklaydi.
@@ -112,11 +112,17 @@ cosine_similarity(q, d) = q · d
 display_percentage = clamp(cosine_similarity × 100, 0, 100)
 ```
 
-Interfeysdagi foiz **o'xshashlik balli** bo'lib, ehtimollik yoki ishonch foizi emas. Xom ball ichki qatlamda saqlanadi; natija ballari sun'iy oshirilmaydi.
+Interfeysdagi foiz **o'xshashlik balli** bo'lib, ehtimollik yoki ishonch foizi emas. Xom cosine balli saqlanadi; natija ballari sun'iy oshirilmaydi. Tartiblash esa E5 va BM25 natijalari RRF bilan birlashtirilganiga asoslanadi.
+
+### O'zbekcha ma'no va atama mosligi
+
+So'rovning o'zi o'zgartirilmasdan E5 modeliga yuboriladi. Alohida lokal kengaytirgich mehnat mavzusidagi taniqli iboralar uchun BM25 qidiruviga sinonim va yaqin atamalarni qo'shadi: masalan, `oylik maosh` → `ish haqi`, `mehnat haqi`; `necha kun dam oladi` → `mehnat ta'tili`, `ta'til kunlari`; ish vaqti hamda shartnoma iboralari ham qamrab olingan. O'zbek lotin va kirill yozuvi hamda apostrof ko'rinishlari normallashtiriladi. Noma'lum mavzudagi so'rov leksik kengaytirilmaydi.
+
+FAISS vektor qidiruvi va BM25 leksik qidiruvining tartiblari Reciprocal Rank Fusion (RRF, `k=60`) bilan birlashadi. Bu E5'ning ma'no bo'yicha topgan nomdosh bo'lmagan matnlarini saqlagan holda, sohaga xos atamalarni aniqroq moslaydi. UI/API'dagi foiz faqat original so'rov bilan hisoblangan normallashtirilgan E5 vektor cosine qiymatidir, BM25 yoki RRF balli emas.
 
 ## Tekshiruvlar va namoyish so'rovlari
 
-Testlar Django `manage.py test documents.tests` orqali ishga tushadi. Joriy tekshiruv: **16 test o'tdi** (E5 prefikslari, PDF, API, indekslash va qidiruv). Qo'shimcha real integratsiyada namuna PDF PyMuPDF bilan 3 sahifa deb o'qildi, haqiqiy `intfloat/multilingual-e5-base` modeli yuklandi, embeddinglar yaratildi, FAISS indeksiga yozildi va pastdagi besh so'rov `/api/search/` orqali bajarildi. Docker Compose ham tekshirildi: Redis va Gunicorn web sog'lom holatda ishga tushdi, Celery worker namunani indeksladi, qidiruv restartdan keyin ishladi; qayta yuklashda holat `Qayta ishlanmoqda` dan faqat FAISS saqlangach `Tayyor` ga o'tdi. Production rejimidagi WhiteNoise orqali Bootstrap CSS va ikon fonti HTTP 200 qaytardi. Quyidagi raqamlar har bir so'rovning API qaytargan birinchi natijasidir; faqat ko'rsatish uchun ikki xonagacha yaxlitlandi.
+Testlar Django `manage.py test documents.tests` orqali ishga tushadi. Joriy tekshiruv: **21 test o'tdi** (E5 prefikslari, PDF, API, indekslash, Uzbek so'rov kengaytmasi va gibrid qidiruv). Haqiqiy `intfloat/multilingual-e5-base` modeli bilan namuna PDF qayta qidirildi; Django API client orqali `Oylik maosh qanday hisoblanadi?` so'rovi 1-sahifani (80.79%), `Xodim yiliga necha kun dam oladi?` 2-sahifani (80.86%) birinchi qaytardi. Ikkala endpoint javobi HTTP 200 bo'ldi. Avvalgi bosqichda Docker Compose, PDF indekslash va WhiteNoise statik assetlari tekshirilgan; ushbu o'zgarishlarni qayta Docker orqali sinash uchun joriy terminalda Docker socket ruxsati mavjud emas edi. Quyidagi jadvaldagi eski o'lchovlar ham oldingi haqiqiy API chaqiruvlaridan olingan.
 
 Namuna hujjat bo'yicha bajarilgan haqiqiy so'rovlar:
 
@@ -127,8 +133,10 @@ Namuna hujjat bo'yicha bajarilgan haqiqiy so'rovlar:
 | `Mehnat shartnomasi qanday tuziladi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 85.53% |
 | `Kunlik ish vaqti qancha?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 81.67% |
 | `Ish beruvchi xodimga qanday majburiyatlarga ega?` | `namunaviy_mehnat_qollanma.pdf` | 3 | 84.63% |
+| `Oylik maosh qanday hisoblanadi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 80.79% |
+| `Xodim yiliga necha kun dam oladi?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 80.86% |
 
-Bu ballar FAISS qaytargan normallashtirilgan vektorlarning cosine similarity qiymatidir; to'g'ri javob ehtimoli sifatida talqin qilinmaydi.
+Bu foizlar FAISS qaytargan normallashtirilgan vektorlarning cosine similarity qiymatidir; to'g'ri javob ehtimoli sifatida talqin qilinmaydi. Gibrid tartiblash sabab natijalar cosine foizi bo'yicha kamayish tartibida bo'lishi shart emas.
 
 ### Skrinshotlar
 
@@ -147,7 +155,7 @@ Ikkala tasvir ham ishlayotgan Django saytidan Chrome headless orqali olingan:
 - CPU'dagi birinchi model yuklanishi va embedding sekin, RAM sarfi esa sezilarli bo'lishi mumkin.
 - Dastur autentifikatsiyasiz mo'ljallangan; ishonchsiz tarmoqqa joylashdan avval autentifikatsiya, HTTPS va production secret sozlang.
 
-Kelajakda OCR, BM25 + vektorli hybrid qidiruv, cross-encoder reranker, domen Uzbek embedding modeli, query expansion va hujjat metadata filtrlari qo'shilishi mumkin.
+Keyingi yaxshilashlar sifatida OCR, cross-encoder reranker, kengroq o'zbek sinonim lug'ati va hujjat metadata filtrlari qo'shilishi mumkin.
 
 ## Muammolarni bartaraf etish
 

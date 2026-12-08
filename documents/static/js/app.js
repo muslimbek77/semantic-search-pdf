@@ -21,6 +21,7 @@
       const response = await fetch(`${form.action}?q=${encodeURIComponent(query)}`, {headers:{'Accept':'application/json'}});
       const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Qidiruvda xatolik yuz berdi.');
       if (!data.results.length) { const empty = document.createElement('div'); empty.className='result-card text-center text-secondary'; empty.textContent='Mos matn topilmadi. Hujjat yuklangan va “Tayyor” holatida ekanini tekshiring.'; results.append(empty); return; }
+      const note=document.createElement('p'); note.className='result-note'; note.textContent='Natijalar ma’no o‘xshashligi va o‘zbekcha atama sinonimlari bo‘yicha saralandi. Foiz E5 modelining cosine o‘xshashligini ko‘rsatadi.'; results.append(note);
       data.results.forEach(result => {
         const card=document.createElement('article'); card.className='result-card';
         const head=document.createElement('div'); head.className='result-head';

@@ -57,3 +57,22 @@ class SearchTests(TestCase):
         metadata = json.loads((Path("/tmp/ma_no_qidiruv_processing_index") / "metadata.json").read_text())
         self.assertEqual(metadata["count"], 1)
 
+    @override_settings(VECTOR_STORE_DIR="/tmp/ma_no_qidiruv_hybrid_index")
+    @patch("documents.services.index_manager.embed_query", return_value=[[1.0, 0.0]])
+    @patch("documents.services.index_manager.embedding_dimension", return_value=2)
+    @patch("documents.services.index_manager.embed_passages", return_value=[
+        [1.0, 0.0], [0.9, sqrt(1 - 0.9 * 0.9)], [0.8, sqrt(1 - 0.8 * 0.8)],
+    ])
+    def test_synonym_expansion_can_rerank_semantically_close_chunks(self, _passages, _dimension, _query):
+        if find_spec("faiss") is None:
+            self.skipTest("faiss-cpu o'rnatilmagan")
+        from documents.models import Document, PageChunk
+        from documents.services.index_manager import search
+        document = Document.objects.create(title="mehnat.pdf", file_hash="e" * 64, status=Document.Status.READY)
+        PageChunk.objects.create(document=document, page_number=1, chunk_index=0, content="Ish haqi oylik maosh ishlangan vaqt va bajarilgan ish hajmiga qarab hisoblanadi.")
+        PageChunk.objects.create(document=document, page_number=2, chunk_index=0, content="Xodim har yili haq to'lanadigan mehnat ta'tiliga chiqish huquqiga ega. Ta'til kunlari mehnat qonunchiligiga muvofiq belgilanadi.")
+        PageChunk.objects.create(document=document, page_number=3, chunk_index=0, content="Ish vaqti jadvalda belgilanadi. Smena davomiyligi ish boshlanishi va tugashiga qarab ko'rsatiladi.")
+        results = search("Xodim yiliga necha kun dam oladi?", limit=3)
+        self.assertEqual(results[0]["chunk"].page_number, 2)
+        self.assertAlmostEqual(results[0]["score"], 0.9, places=5)
+
