@@ -3,7 +3,7 @@ import json
 import os
 import tempfile
 import threading
-from collections import Counter, defaultdict
+from collections import Counter
 from contextlib import contextmanager
 from math import log
 from pathlib import Path
@@ -159,7 +159,7 @@ def _bm25_rank(chunks: list[PageChunk], query: str, limit: int) -> list[int]:
     return [chunk_id for chunk_id, _ in scores[:max(limit * 5, 50)]]
 
 def search(query: str, limit: int = 10) -> list[dict]:
-    """Return top matching ready chunks with raw cosine scores."""
+    """Return top chunks ordered by the original/expanded E5 cosine mean."""
     if not PageChunk.objects.filter(document__status=Document.Status.READY).exists():
         return []
     with _index_lock():
@@ -178,51 +178,38 @@ def search(query: str, limit: int = 10) -> list[dict]:
         faiss = _faiss()
         faiss.normalize_L2(vector)
         ready_chunks = list(PageChunk.objects.filter(document__status=Document.Status.READY).select_related("document").order_by("id"))
-        search_count = min(max(limit * 5, 50), index.ntotal)
         expanded_query = expand_uzbek_query(query)
         expanded_vector = None
         if expanded_query != query:
             expanded_vector = np.asarray(embed_query(expanded_query), dtype="float32")
             faiss.normalize_L2(expanded_vector)
 
-        _, exact_ids = index.search(vector, search_count)
-        candidate_vector_ids = {int(vector_id) for vector_id in exact_ids[0] if vector_id >= 0}
+        exact_scores, exact_ids = index.search(vector, index.ntotal)
+        exact_by_chunk = {
+            mapping[int(vector_id)]: float(score)
+            for score, vector_id in zip(exact_scores[0], exact_ids[0])
+            if vector_id >= 0
+        }
+        expanded_by_chunk = {}
         if expanded_vector is not None:
-            _, expanded_ids = index.search(expanded_vector, search_count)
-            candidate_vector_ids.update(int(vector_id) for vector_id in expanded_ids[0] if vector_id >= 0)
+            expanded_scores, expanded_ids = index.search(expanded_vector, index.ntotal)
+            expanded_by_chunk = {
+                mapping[int(vector_id)]: float(score)
+                for score, vector_id in zip(expanded_scores[0], expanded_ids[0])
+                if vector_id >= 0
+            }
         bm25_ids = _bm25_rank(ready_chunks, query, limit)
-        vector_id_by_chunk = {chunk_id: vector_id for vector_id, chunk_id in enumerate(mapping)}
-        candidate_vector_ids.update(vector_id_by_chunk[chunk_id] for chunk_id in bm25_ids if chunk_id in vector_id_by_chunk)
-
-        semantic_scores = {}
-        raw_scores = {}
-        for vector_id in candidate_vector_ids:
-            chunk_id = mapping[vector_id]
-            stored_vector = index.reconstruct(vector_id)
-            raw_score = float(np.dot(vector[0], stored_vector))
-            raw_scores[chunk_id] = raw_score
-            if expanded_vector is None:
-                semantic_scores[chunk_id] = raw_score
-            else:
-                expanded_score = float(np.dot(expanded_vector[0], stored_vector))
-                semantic_scores[chunk_id] = (raw_score + expanded_score) / 2
-
-        dense_ids = sorted(semantic_scores.items(), key=lambda item: (-item[1], item[0]))
-        dense_rank = {chunk_id: rank for rank, (chunk_id, _) in enumerate(dense_ids, start=1)}
+        semantic_scores = {
+            chunk_id: score if expanded_vector is None else (score + expanded_by_chunk[chunk_id]) / 2
+            for chunk_id, score in exact_by_chunk.items()
+        }
         bm25_rank = {chunk_id: rank for rank, chunk_id in enumerate(bm25_ids, start=1)}
-
-        # Give expanded domain terms a little more influence to break near ties,
-        # while keeping E5's semantic ordering as the primary rank signal.
-        fused = defaultdict(float)
-        for chunk_id, rank in dense_rank.items():
-            fused[chunk_id] += 1 / (60 + rank)
-        bm25_weight = 1.5 if expand_uzbek_query(query) != query else 1.0
-        for chunk_id, rank in bm25_rank.items():
-            fused[chunk_id] += bm25_weight / (60 + rank)
-
-        rows = {chunk.id: chunk for chunk in ready_chunks if chunk.id in fused}
-        ordered_ids = sorted(fused, key=lambda chunk_id: (-fused[chunk_id], -raw_scores.get(chunk_id, -1.0), chunk_id))[:limit]
-        return [{"chunk": rows[chunk_id], "score": raw_scores[chunk_id]} for chunk_id in ordered_ids if chunk_id in rows]
+        rows = {chunk.id: chunk for chunk in ready_chunks if chunk.id in semantic_scores}
+        ordered_ids = sorted(
+            semantic_scores,
+            key=lambda chunk_id: (-semantic_scores[chunk_id], bm25_rank.get(chunk_id, float("inf")), chunk_id),
+        )[:limit]
+        return [{"chunk": rows[chunk_id], "score": semantic_scores[chunk_id]} for chunk_id in ordered_ids]
 
 def remove_document_vectors(document_id: int):
     """Rebuild from remaining ready chunks after the document is deleted."""

@@ -2,7 +2,15 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from unittest.mock import patch
 from importlib.util import find_spec
 from math import sqrt
+import shutil
+from pathlib import Path
 from documents.services.vector_search import semantic_search
+
+
+def prefer_page(page_number):
+    def rank(chunks, _query, _limit):
+        return [chunk.id for chunk in sorted(chunks, key=lambda chunk: chunk.page_number != page_number)]
+    return rank
 
 class QueryValidationTests(SimpleTestCase):
     def test_empty_and_too_long_queries_are_rejected(self):
@@ -10,6 +18,12 @@ class QueryValidationTests(SimpleTestCase):
         with self.assertRaises(ValueError): semantic_search("x" * 501)
 
 class SearchTests(TestCase):
+    def setUp(self):
+        super().setUp()
+        # Prevent persisted FAISS files from an earlier test run being reused with new chunk IDs.
+        for index_path in Path("/tmp").glob("ma_no_qidiruv_*_index"):
+            shutil.rmtree(index_path, ignore_errors=True)
+
     @override_settings(VECTOR_STORE_DIR="/tmp/ma_no_qidiruv_test_index")
     @patch("documents.services.index_manager.embed_query", return_value=[[1.0, 0.0]])
     @patch("documents.services.index_manager.embedding_dimension", return_value=2)
@@ -58,12 +72,13 @@ class SearchTests(TestCase):
         self.assertEqual(metadata["count"], 1)
 
     @override_settings(VECTOR_STORE_DIR="/tmp/ma_no_qidiruv_hybrid_index")
+    @patch("documents.services.index_manager._bm25_rank", side_effect=prefer_page(2))
     @patch("documents.services.index_manager.embed_query", return_value=[[1.0, 0.0]])
     @patch("documents.services.index_manager.embedding_dimension", return_value=2)
     @patch("documents.services.index_manager.embed_passages", return_value=[
         [1.0, 0.0], [0.9, sqrt(1 - 0.9 * 0.9)], [0.8, sqrt(1 - 0.8 * 0.8)],
     ])
-    def test_synonym_expansion_can_rerank_semantically_close_chunks(self, _passages, _dimension, _query):
+    def test_results_stay_sorted_by_semantic_score_when_bm25_prefers_another_page(self, _passages, _dimension, _query, _bm25):
         if find_spec("faiss") is None:
             self.skipTest("faiss-cpu o'rnatilmagan")
         from documents.models import Document, PageChunk
@@ -73,16 +88,17 @@ class SearchTests(TestCase):
         PageChunk.objects.create(document=document, page_number=2, chunk_index=0, content="Xodim har yili haq to'lanadigan mehnat ta'tiliga chiqish huquqiga ega. Ta'til kunlari mehnat qonunchiligiga muvofiq belgilanadi.")
         PageChunk.objects.create(document=document, page_number=3, chunk_index=0, content="Ish vaqti jadvalda belgilanadi. Smena davomiyligi ish boshlanishi va tugashiga qarab ko'rsatiladi.")
         results = search("Xodim yiliga necha kun dam oladi?", limit=3)
-        self.assertEqual(results[0]["chunk"].page_number, 2)
-        self.assertAlmostEqual(results[0]["score"], 0.9, places=5)
+        self.assertEqual([result["chunk"].page_number for result in results], [1, 2, 3])
+        self.assertEqual([result["score"] for result in results], sorted([result["score"] for result in results], reverse=True))
 
     @override_settings(VECTOR_STORE_DIR="/tmp/ma_no_qidiruv_salary_tie_index")
+    @patch("documents.services.index_manager._bm25_rank", side_effect=prefer_page(1))
     @patch("documents.services.index_manager.embed_query", return_value=[[1.0, 0.0]])
     @patch("documents.services.index_manager.embedding_dimension", return_value=2)
     @patch("documents.services.index_manager.embed_passages", return_value=[
-        [0.99, sqrt(1 - 0.99 * 0.99)], [1.0, 0.0], [0.8, 0.6],
+        [1.0, 0.0], [1.0, 0.0], [0.8, 0.6],
     ])
-    def test_synonym_match_breaks_dense_rank_tie_for_salary_intent(self, _passages, _dimension, _query):
+    def test_bm25_breaks_exact_semantic_score_ties_only(self, _passages, _dimension, _query, _bm25):
         if find_spec("faiss") is None:
             self.skipTest("faiss-cpu o'rnatilmagan")
         from documents.models import Document, PageChunk
@@ -93,7 +109,8 @@ class SearchTests(TestCase):
         PageChunk.objects.create(document=document, page_number=3, chunk_index=0, content="Ish jadvalida smena davomiyligi va tanaffuslar belgilanadi.")
         results = search("Har oy xodim qancha pul oladi?", limit=3)
         self.assertEqual(results[0]["chunk"].page_number, 1)
-        self.assertAlmostEqual(results[0]["score"], 0.99, places=5)
+        self.assertEqual(results[0]["score"], 1.0)
+        self.assertEqual([result["score"] for result in results], sorted([result["score"] for result in results], reverse=True))
 
     @override_settings(VECTOR_STORE_DIR="/tmp/ma_no_qidiruv_dual_query_index")
     @patch("documents.services.index_manager._bm25_rank", return_value=[])
@@ -112,6 +129,6 @@ class SearchTests(TestCase):
         PageChunk.objects.create(document=document, page_number=2, chunk_index=0, content="Mehnat shartnomasida xodimning lavozimi, vazifalari, ish joyi va ish boshlash sanasi ko'rsatiladi.")
         results = search("Ish haqi qanday hisoblanadi?", limit=2)
         self.assertEqual(results[0]["chunk"].page_number, 1)
-        self.assertAlmostEqual(results[0]["score"], 0.7, places=5)
+        self.assertAlmostEqual(results[0]["score"], (0.7 + sqrt(1 - 0.7 * 0.7)) / 2, places=5)
         self.assertEqual(_query.call_count, 2)
 
