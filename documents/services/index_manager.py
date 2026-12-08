@@ -128,7 +128,11 @@ def _read_index():
 
 def _bm25_rank(chunks: list[PageChunk], query: str, limit: int) -> list[int]:
     """Rank chunks lexically using BM25 over an Uzbek synonym-expanded query."""
-    query_terms = list(dict.fromkeys(term for term in tokenize(expand_uzbek_query(query)) if len(term) > 1))
+    original_terms = set(tokenize(query))
+    query_terms = {}
+    for term in tokenize(expand_uzbek_query(query)):
+        if len(term) > 1:
+            query_terms[term] = max(query_terms.get(term, 0), 1 if term in original_terms else 2)
     if not chunks or not query_terms:
         return []
 
@@ -141,14 +145,14 @@ def _bm25_rank(chunks: list[PageChunk], query: str, limit: int) -> list[int]:
     for chunk, tokens, length in zip(chunks, tokenized, lengths):
         frequencies = Counter(tokens)
         score = 0.0
-        for term in query_terms:
+        for term, term_weight in query_terms.items():
             frequency = frequencies.get(term, 0)
             if not frequency:
                 continue
             df = document_frequency[term]
             inverse_frequency = log(1 + (len(chunks) - df + 0.5) / (df + 0.5))
             denominator = frequency + k1 * (1 - b + b * length / max(average_length, 1))
-            score += inverse_frequency * frequency * (k1 + 1) / denominator
+            score += term_weight * inverse_frequency * frequency * (k1 + 1) / denominator
         if score > 0:
             scores.append((chunk.id, score))
     scores.sort(key=lambda item: (-item[1], item[0]))
@@ -175,26 +179,47 @@ def search(query: str, limit: int = 10) -> list[dict]:
         faiss.normalize_L2(vector)
         ready_chunks = list(PageChunk.objects.filter(document__status=Document.Status.READY).select_related("document").order_by("id"))
         search_count = min(max(limit * 5, 50), index.ntotal)
-        scores, ids = index.search(vector, search_count)
-        dense_ids = [(float(score), mapping[int(vector_id)]) for score, vector_id in zip(scores[0], ids[0]) if vector_id >= 0]
-        dense_rank = {chunk_id: rank for rank, (_, chunk_id) in enumerate(dense_ids, start=1)}
+        expanded_query = expand_uzbek_query(query)
+        expanded_vector = None
+        if expanded_query != query:
+            expanded_vector = np.asarray(embed_query(expanded_query), dtype="float32")
+            faiss.normalize_L2(expanded_vector)
+
+        _, exact_ids = index.search(vector, search_count)
+        candidate_vector_ids = {int(vector_id) for vector_id in exact_ids[0] if vector_id >= 0}
+        if expanded_vector is not None:
+            _, expanded_ids = index.search(expanded_vector, search_count)
+            candidate_vector_ids.update(int(vector_id) for vector_id in expanded_ids[0] if vector_id >= 0)
         bm25_ids = _bm25_rank(ready_chunks, query, limit)
+        vector_id_by_chunk = {chunk_id: vector_id for vector_id, chunk_id in enumerate(mapping)}
+        candidate_vector_ids.update(vector_id_by_chunk[chunk_id] for chunk_id in bm25_ids if chunk_id in vector_id_by_chunk)
+
+        semantic_scores = {}
+        raw_scores = {}
+        for vector_id in candidate_vector_ids:
+            chunk_id = mapping[vector_id]
+            stored_vector = index.reconstruct(vector_id)
+            raw_score = float(np.dot(vector[0], stored_vector))
+            raw_scores[chunk_id] = raw_score
+            if expanded_vector is None:
+                semantic_scores[chunk_id] = raw_score
+            else:
+                expanded_score = float(np.dot(expanded_vector[0], stored_vector))
+                semantic_scores[chunk_id] = (raw_score + expanded_score) / 2
+
+        dense_ids = sorted(semantic_scores.items(), key=lambda item: (-item[1], item[0]))
+        dense_rank = {chunk_id: rank for rank, (chunk_id, _) in enumerate(dense_ids, start=1)}
         bm25_rank = {chunk_id: rank for rank, chunk_id in enumerate(bm25_ids, start=1)}
 
-        # Reciprocal Rank Fusion combines E5 semantic candidates with lexical
-        # candidates from locally expanded Uzbek synonyms; neither score is altered.
+        # Give expanded domain terms a little more influence to break near ties,
+        # while keeping E5's semantic ordering as the primary rank signal.
         fused = defaultdict(float)
         for chunk_id, rank in dense_rank.items():
             fused[chunk_id] += 1 / (60 + rank)
+        bm25_weight = 1.5 if expand_uzbek_query(query) != query else 1.0
         for chunk_id, rank in bm25_rank.items():
-            fused[chunk_id] += 1 / (60 + rank)
+            fused[chunk_id] += bm25_weight / (60 + rank)
 
-        vector_ids = {chunk_id: vector_id for vector_id, chunk_id in enumerate(mapping)}
-        raw_scores = {chunk_id: score for score, chunk_id in dense_ids}
-        for chunk_id in fused:
-            if chunk_id not in raw_scores and chunk_id in vector_ids:
-                stored_vector = index.reconstruct(vector_ids[chunk_id])
-                raw_scores[chunk_id] = float(np.dot(vector[0], stored_vector))
         rows = {chunk.id: chunk for chunk in ready_chunks if chunk.id in fused}
         ordered_ids = sorted(fused, key=lambda chunk_id: (-fused[chunk_id], -raw_scores.get(chunk_id, -1.0), chunk_id))[:limit]
         return [{"chunk": rows[chunk_id], "score": raw_scores[chunk_id]} for chunk_id in ordered_ids if chunk_id in rows]

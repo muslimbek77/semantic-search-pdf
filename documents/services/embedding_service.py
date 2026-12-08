@@ -18,6 +18,10 @@ def _load_model(model_name: str, device: str):
 def _model():
     return _load_model(settings.EMBEDDING_MODEL, settings.EMBEDDING_DEVICE)
 
+def get_tokenizer():
+    """Return the active model tokenizer for token-safe document chunking."""
+    return _model().tokenizer
+
 def embed_passages(texts: list[str], batch_size: int = 16):
     """Embed document text using the E5 passage prefix; vectors are normalized."""
     if not texts:
@@ -36,4 +40,8 @@ def embed_query(query: str):
     return _model().encode([f"query: {query}"], normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False)
 
 def embedding_dimension() -> int:
-    return int(_model().get_sentence_embedding_dimension())
+    model = _model()
+    get_dimension = getattr(model, "get_embedding_dimension", None)
+    if get_dimension is None:
+        get_dimension = model.get_sentence_embedding_dimension
+    return int(get_dimension())

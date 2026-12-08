@@ -26,6 +26,6 @@ class EmbeddingTests(SimpleTestCase):
     @patch("documents.services.embedding_service._model")
     def test_reports_model_dimension(self, get_model):
         model = Mock()
-        model.get_sentence_embedding_dimension.return_value = 768
+        model.get_embedding_dimension.return_value = 768
         get_model.return_value = model
         self.assertEqual(embedding_service.embedding_dimension(), 768)

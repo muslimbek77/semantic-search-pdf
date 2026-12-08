@@ -5,6 +5,7 @@ from documents.models import Document, PageChunk
 from documents.services.pdf_processor import extract_pdf_pages
 from documents.services.text_chunker import chunk_pages
 from documents.services.index_manager import rebuild_index
+from documents.services.embedding_service import get_tokenizer
 
 @shared_task(bind=True, name="documents.process_document", max_retries=0)
 def process_document(self, document_id: int):
@@ -14,7 +15,7 @@ def process_document(self, document_id: int):
         document.error_message = ""
         document.save(update_fields=["status", "error_message"])
         page_count, pages = extract_pdf_pages(document.file.path)
-        chunks = chunk_pages(pages)
+        chunks = chunk_pages(pages, chunk_size=420, overlap=60, tokenizer=get_tokenizer())
         if not chunks:
             raise ValueError("PDF ichidan indekslash uchun matn ajratilmadi.")
         with transaction.atomic():

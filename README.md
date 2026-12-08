@@ -88,7 +88,7 @@ Browser (Django Templates + JS)
   │                                ├── PyMuPDF → sahifalar → chunker
   │                                ├── E5 local model → normalized vectors
   │                                └── FAISS IndexFlatIP → vector_store/
-  └── query ── E5 + FAISS candidates ── BM25 Uzbek synonym terms ── RRF ── PageChunk
+  └── query ── E5 exact + synonym-expanded query ── FAISS candidates ── BM25 ── RRF ── PageChunk
 ```
 
 `config/` Django/Celery sozlamalarini, `documents/services/` PDF, chunk, embedding va indeks xizmatlarini, `documents/templates/` Uzbek sahifalarni saqlaydi. SQLite ma'lumotlar bazasi va yuklangan fayllar loyiha ichida, `vector_store/` FAISS indeksi va ID mosligini saqlaydi. Docker konteynerlar umumiy volume ulashadi. Indeks yangilanishlari atomik fayl almashtirish va jarayonlararo lock bilan himoyalangan; yo'qolgan yoki yaroqsiz indeks bazadagi tayyor bo'laklardan qayta tuziladi. Docker runtime tasvirida compiler vositalari yo'q; Gunicorn bitta worker bilan ishlaydi, chunki har bir web worker E5 modelining alohida nusxasini RAM'ga yuklaydi.
@@ -101,7 +101,9 @@ Browser (Django Templates + JS)
 
 ### Matn bo'laklari
 
-Matn sahifa bo'yicha bo'linadi: taxminan 450 so'zlik oynalar va 70 so'z ustma-ust qism (stride 380). Har sahifa alohida chunklanadi, bo'sh sahifalar tashlab ketiladi va chunk yozuvida asl sahifa raqami saqlanadi. So'z oynasi BPE tokenlarining aniq soni emas, ammo so'zlarni kesib yubormaslik uchun ishlatiladi.
+Matn E5 tokenizeri bilan sahifa ichida 420 tokenlik oynalar va 60 token ustma-ust qismda bo'linadi. Chegara so'z o'rtasidan kesilmasligi uchun tokenizer offsetlari so'z chegarasiga yoyiladi; `passage:` prefiksi bilan ham modelning 512 token cheklovidan past qoladi. Har sahifa alohida chunklanadi, bo'sh sahifalar tashlab ketiladi va asl sahifa raqami saqlanadi.
+
+Avval yuklangan hujjatlarni yangi token chunker bilan yangilash uchun `python manage.py reprocess_documents` bajaring. Bitta hujjat uchun `python manage.py reprocess_documents --document-id 12` dan foydalaning. Docker Compose'da `docker compose exec web python manage.py reprocess_documents` buyrug'ini bajaring; worker vazifalarni oladi.
 
 ### FAISS va ball
 
@@ -116,13 +118,13 @@ Interfeysdagi foiz **o'xshashlik balli** bo'lib, ehtimollik yoki ishonch foizi e
 
 ### O'zbekcha ma'no va atama mosligi
 
-So'rovning o'zi o'zgartirilmasdan E5 modeliga yuboriladi. Alohida lokal kengaytirgich mehnat mavzusidagi taniqli iboralar uchun BM25 qidiruviga sinonim va yaqin atamalarni qo'shadi: masalan, `oylik maosh` → `ish haqi`, `mehnat haqi`; `necha kun dam oladi` → `mehnat ta'tili`, `ta'til kunlari`; ish vaqti hamda shartnoma iboralari ham qamrab olingan. O'zbek lotin va kirill yozuvi hamda apostrof ko'rinishlari normallashtiriladi. Noma'lum mavzudagi so'rov leksik kengaytirilmaydi.
+Asl so'rov E5 modeliga yuboriladi. Taniqli mehnat mavzusi bo'lsa, kengaytirilgan sinonim so'rovi ham E5'ga yuborilib, ikki cosine natija o'rtachalanadi. Mahalliy BM25 leksik qidiruvi ham shu sinonimlarni ishlatadi; kengaytirgich o'zbek lotin/kirill yozuvi va apostrof ko'rinishlarini normallashtiradi. Masalan, `oylik maosh` → `ish haqi`, `mehnat haqi`; `necha kun dam oladi` → `mehnat ta'tili`, `ta'til kunlari`. Ish vaqti, mehnat shartnomasi, huquq va majburiyat iboralari ham qamrab olingan. Lug'atda yo'q so'rovlar asl E5 embeddingi bilan odatdagidek semantik qidiriladi.
 
-FAISS vektor qidiruvi va BM25 leksik qidiruvining tartiblari Reciprocal Rank Fusion (RRF, `k=60`) bilan birlashadi. Bu E5'ning ma'no bo'yicha topgan nomdosh bo'lmagan matnlarini saqlagan holda, sohaga xos atamalarni aniqroq moslaydi. UI/API'dagi foiz faqat original so'rov bilan hisoblangan normallashtirilgan E5 vektor cosine qiymatidir, BM25 yoki RRF balli emas.
+FAISS semantik qidiruvi va BM25 leksik qidiruvining tartiblari Reciprocal Rank Fusion (RRF, `k=60`) bilan birlashadi; kengaytirilgan mehnat atamalari BM25'da biroz yuqori vaznga ega. Bu noto'g'ri yaqin mavzuni qaytarish o'rniga aniq sohaga oid bo'lakni ko'taradi. UI/API'dagi foiz faqat asl so'rov bilan hisoblangan xom E5 cosine qiymatidir, kengaytirilgan embedding, BM25 yoki RRF balli emas.
 
 ## Tekshiruvlar va namoyish so'rovlari
 
-Testlar Django `manage.py test documents.tests` orqali ishga tushadi. Joriy tekshiruv: **21 test o'tdi** (E5 prefikslari, PDF, API, indekslash, Uzbek so'rov kengaytmasi va gibrid qidiruv). Haqiqiy `intfloat/multilingual-e5-base` modeli bilan namuna PDF qayta qidirildi; Django API client orqali `Oylik maosh qanday hisoblanadi?` so'rovi 1-sahifani (80.79%), `Xodim yiliga necha kun dam oladi?` 2-sahifani (80.86%) birinchi qaytardi. Ikkala endpoint javobi HTTP 200 bo'ldi. Avvalgi bosqichda Docker Compose, PDF indekslash va WhiteNoise statik assetlari tekshirilgan; ushbu o'zgarishlarni qayta Docker orqali sinash uchun joriy terminalda Docker socket ruxsati mavjud emas edi. Quyidagi jadvaldagi eski o'lchovlar ham oldingi haqiqiy API chaqiruvlaridan olingan.
+Testlar Django `manage.py test documents.tests` orqali ishga tushadi. Joriy tekshiruv: **25 test o'tdi** (PDF, token chunking, E5, Uzbek sinonimlar va qidiruv). Mahalliy namuna hujjat token chegaralari bilan qayta indekslandi; 8 ta o'zbekcha savolning barchasi to'g'ri sahifani birinchi qaytardi. Docker Compose ham qayta yig'ilib, worker orqali 6 sahifali PDF qayta indekslandi. Jadvaldagi natijalar haqiqiy Django API/ishga tushgan Docker API so'rovlaridan olingan, javoblar HTTP 200 bo'ldi.
 
 Namuna hujjat bo'yicha bajarilgan haqiqiy so'rovlar:
 
@@ -135,6 +137,21 @@ Namuna hujjat bo'yicha bajarilgan haqiqiy so'rovlar:
 | `Ish beruvchi xodimga qanday majburiyatlarga ega?` | `namunaviy_mehnat_qollanma.pdf` | 3 | 84.63% |
 | `Oylik maosh qanday hisoblanadi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 80.79% |
 | `Xodim yiliga necha kun dam oladi?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 80.86% |
+| `Maoshni hisoblash tartibi` | `namunaviy_mehnat_qollanma.pdf` | 1 | 82.47% |
+| `Har oy xodim qancha pul oladi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 80.14% |
+| `Kun davomida qancha vaqt ishlash kerak?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 80.71% |
+| `Xodim necha kun ta’til oladi?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 84.90% |
+| `Ish jadvalida smena davomiyligi qanday belgilanadi?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 82.50% |
+| `Ishga kirishda qanday shartnoma tuziladi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 83.40% |
+
+Docker Compose ichidagi ko'p sahifali test PDF'da ham sinonim va tabiiy ifodalar mos sahifani qaytardi:
+
+| So'rov | Hujjat | Sahifa | O'xshashlik |
+|---|---|---:|---:|
+| `Oylik maosh qanday hisoblanadi?` | `namunaviy_semantik_qidiruv.pdf` | 2 | 82.19% |
+| `Har oy xodim qancha pul oladi?` | `namunaviy_semantik_qidiruv.pdf` | 2 | 81.87% |
+| `Xodim yiliga necha kun dam oladi?` | `namunaviy_semantik_qidiruv.pdf` | 5 | 79.72% |
+| `Ish jadvalida smena davomiyligi qanday belgilanadi?` | `namunaviy_semantik_qidiruv.pdf` | 4 | 85.06% |
 
 Bu foizlar FAISS qaytargan normallashtirilgan vektorlarning cosine similarity qiymatidir; to'g'ri javob ehtimoli sifatida talqin qilinmaydi. Gibrid tartiblash sabab natijalar cosine foizi bo'yicha kamayish tartibida bo'lishi shart emas.
 
