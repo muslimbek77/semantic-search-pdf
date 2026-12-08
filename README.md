@@ -63,7 +63,7 @@ Birinchi PDF qayta ishlanishida model yuklanadi; worker tayyor holatga o'tguncha
 
 Asosiy sahifada faylni tashlang yoki **Fayl tanlash** tugmasidan foydalaning. Faqat haqiqiy PDF va 25 MB gacha fayl qabul qilinadi. Bir xil tarkibli fayl SHA-256 orqali aniqlanadi. Skan hujjatda tanlanadigan matn bo'lmasa hujjat **Xatolik** holatiga o'tadi; xabarda OCR kerakligi aytiladi. Hozir Tesseract OCR yoqilmagan.
 
-Qidiruv faqat **Tayyor** hujjatlarni ko'radi. E5 vektor o'xshashligi va sinonimlar bilan kengaytirilgan BM25 atama mosligi RRF usulida birlashtirilib, eng ko'p 10 ta bo'lak qaytariladi. Shu sabab natijalar tartibi ko'rsatilgan xom cosine foizidan farq qilishi mumkin; foiz E5 modelining haqiqiy o'xshashlik ballidir. Hujjat nomi PDF'ni tegishli `#page=` sahifasiga ochadi (brauzer PDF ko'ruvchisi qo'llasa).
+Qidiruv faqat **Tayyor** hujjatlarni ko'radi. Asl so'rov va mehnat mavzulari uchun sinonimlar bilan kengaytirilgan so'rovning E5 cosine ballari o'rtachalanadi. Eng ko'p 10 ta bo'lak shu ball bo'yicha kamayish tartibida qaytadi; BM25 faqat ballari teng natijalarni tartiblaydi. Ko'rsatiladigan foiz aynan shu saralash ballidir. Hujjat nomi PDF'ni tegishli `#page=` sahifasiga ochadi (brauzer PDF ko'ruvchisi qo'llasa).
 
 API:
 
@@ -88,7 +88,7 @@ Browser (Django Templates + JS)
   │                                ├── PyMuPDF → sahifalar → chunker
   │                                ├── E5 local model → normalized vectors
   │                                └── FAISS IndexFlatIP → vector_store/
-  └── query ── E5 exact + synonym-expanded query ── FAISS candidates ── BM25 ── RRF ── PageChunk
+  └── query ── E5 exact + synonym-expanded query ── cosine mean ── BM25 tie-break ── PageChunk
 ```
 
 `config/` Django/Celery sozlamalarini, `documents/services/` PDF, chunk, embedding va indeks xizmatlarini, `documents/templates/` Uzbek sahifalarni saqlaydi. SQLite ma'lumotlar bazasi va yuklangan fayllar loyiha ichida, `vector_store/` FAISS indeksi va ID mosligini saqlaydi. Docker konteynerlar umumiy volume ulashadi. Indeks yangilanishlari atomik fayl almashtirish va jarayonlararo lock bilan himoyalangan; yo'qolgan yoki yaroqsiz indeks bazadagi tayyor bo'laklardan qayta tuziladi. Docker runtime tasvirida compiler vositalari yo'q; Gunicorn bitta worker bilan ishlaydi, chunki har bir web worker E5 modelining alohida nusxasini RAM'ga yuklaydi.
@@ -114,50 +114,35 @@ cosine_similarity(q, d) = q · d
 display_percentage = clamp(cosine_similarity × 100, 0, 100)
 ```
 
-Interfeysdagi foiz **o'xshashlik balli** bo'lib, ehtimollik yoki ishonch foizi emas. Xom cosine balli saqlanadi; natija ballari sun'iy oshirilmaydi. Tartiblash esa E5 va BM25 natijalari RRF bilan birlashtirilganiga asoslanadi.
+Interfeysdagi foiz **o'xshashlik balli** bo'lib, ehtimollik yoki ishonch foizi emas. Sinonim kengaytirish ishlatilganda asl so'rov va kengaytirilgan so'rovning cosine ballari o'rtachalanadi. Tartiblash aynan shu ko'rsatilgan ball bo'yicha kamayish tartibida bajariladi; BM25 faqat teng ballarni tartiblashga yordam beradi.
 
 ### O'zbekcha ma'no va atama mosligi
 
-Asl so'rov E5 modeliga yuboriladi. Taniqli mehnat mavzusi bo'lsa, kengaytirilgan sinonim so'rovi ham E5'ga yuborilib, ikki cosine natija o'rtachalanadi. Mahalliy BM25 leksik qidiruvi ham shu sinonimlarni ishlatadi; kengaytirgich o'zbek lotin/kirill yozuvi va apostrof ko'rinishlarini normallashtiradi. Masalan, `oylik maosh` → `ish haqi`, `mehnat haqi`; `necha kun dam oladi` → `mehnat ta'tili`, `ta'til kunlari`. Ish vaqti, mehnat shartnomasi, huquq va majburiyat iboralari ham qamrab olingan. Lug'atda yo'q so'rovlar asl E5 embeddingi bilan odatdagidek semantik qidiriladi.
+Asl so'rov E5 modeliga yuboriladi. Taniqli mehnat mavzusi bo'lsa, kengaytirilgan sinonim so'rovi ham E5'ga yuborilib, ikki cosine natija o'rtachalanadi. Shu o'rtacha ball natijalarni saralaydi va interfeysda ko'rsatiladi; ballar teng bo'lgandagina BM25 leksik mosligi qo'shimcha tartib beradi. BM25 ham sinonimlarni ishlatadi; kengaytirgich o'zbek lotin/kirill yozuvi va apostrof ko'rinishlarini normallashtiradi. Masalan, `oylik maosh` → `ish haqi`, `mehnat haqi`; `necha kun dam oladi` → `mehnat ta'tili`, `ta'til kunlari`. Ish vaqti, mehnat shartnomasi, huquq va majburiyat iboralari ham qamrab olingan. Lug'atda yo'q so'rovlar asl E5 embeddingi bilan odatdagidek semantik qidiriladi.
 
-Kalit so'zlari farqli bo'lgan holat ham real E5 bilan tekshirildi: `Ish haqi qanday hisoblanadi?` so'rovi uchun `Maoshni hisoblash tartibi lavozim maoshi, ishlangan vaqt va ustamalar asosida belgilanadi` parchasi tegishli deb topildi. Asl E5 so'rovi yakka holda shartnoma parchasini 0.815 bilan birinchi qo'ygan, ma'nodosh so'rovni ham hisoblaganda maosh parchasi birinchi bo'lib, kengaytirilgan cosine'i 0.856 bo'lgan. Interfeysda esa asl so'rovning o'zgarmagan cosine foizi ko'rsatiladi.
+Kalit so'zlari farqli bo'lgan holat ham real E5 bilan tekshirildi: `Ish haqi qanday hisoblanadi?` so'rovi uchun `Maoshni hisoblash tartibi lavozim maoshi, ishlangan vaqt va ustamalar asosida belgilanadi` parchasi tegishli deb topildi. Asl va ma'nodosh so'rov embeddinglarining cosine ballari o'rtachalanadi, natijalar shu o'rtacha qiymat bo'yicha kamayib boradi.
 
-FAISS semantik qidiruvi va BM25 leksik qidiruvining tartiblari Reciprocal Rank Fusion (RRF, `k=60`) bilan birlashadi; kengaytirilgan mehnat atamalari BM25'da biroz yuqori vaznga ega. Topilgan iboralar va semantik sinonimlar natija matnida sariq rang bilan, to'liq so'z chegaralari bo'yicha belgilanadi (masalan, `ish haqi` qidiruvida `maoshni` va `hisoblash`). UI/API'dagi foiz faqat asl so'rov bilan hisoblangan xom E5 cosine qiymatidir, kengaytirilgan embedding, BM25 yoki RRF balli emas.
+BM25 leksik mosligi faqat cosine o'rtachasi teng chiqqan natijalarni tartiblaydi. Topilgan iboralar va semantik sinonimlar natija matnida sariq rang bilan, to'liq so'z chegaralari bo'yicha belgilanadi (masalan, `ish haqi` qidiruvida `maoshni` va `hisoblash`).
 
 ## Tekshiruvlar va namoyish so'rovlari
 
-Testlar Django `manage.py test documents.tests` orqali ishga tushadi. Joriy tekshiruv: **28 test o'tdi** (PDF, token chunking, E5, sinonimlar, highlight API va qidiruv). Mahalliy namuna hujjat token chegaralari bilan qayta indekslandi; 8 ta o'zbekcha savolning barchasi to'g'ri sahifani birinchi qaytardi. Docker Compose ham qayta yig'ilib, worker orqali 6 sahifali PDF qayta indekslandi. Jadvaldagi natijalar haqiqiy Django API/ishga tushgan Docker API so'rovlaridan olingan, javoblar HTTP 200 bo'ldi.
+Testlar Django `manage.py test documents.tests` orqali ishga tushadi. Joriy tekshiruv: **28 test o'tdi** (PDF, token chunking, E5, sinonimlar, highlight API va qidiruv). Docker Compose qayta yig'ildi; web va worker ishga tushdi. Quyidagi natijalar ishga tushgan Docker API'dan olindi (HTTP 200). Har bir so'rovda natijalar ballari kamayish tartibida ekanligi ham tekshirildi.
 
-Namuna hujjat bo'yicha bajarilgan haqiqiy so'rovlar:
+`sample_documents/sinonim_sinovi.pdf` — 4 sahifali o'zbekcha namuna hujjat. Maosh bo'limida `ish haqi` iborasi yo'q, lekin maoshni hisoblash mazmuni bor. Haqiqiy API natijalari:
 
 | So'rov | Eng yuqori natija hujjati | Sahifa | O'xshashlik |
 |---|---|---:|---:|
-| `Ish haqi qanday hisoblanadi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 83.44% |
-| `Xodim necha kun dam olishi mumkin?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 80.70% |
-| `Mehnat shartnomasi qanday tuziladi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 85.53% |
-| `Kunlik ish vaqti qancha?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 81.67% |
-| `Ish beruvchi xodimga qanday majburiyatlarga ega?` | `namunaviy_mehnat_qollanma.pdf` | 3 | 84.63% |
-| `Oylik maosh qanday hisoblanadi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 80.79% |
-| `Xodim yiliga necha kun dam oladi?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 80.86% |
-| `Maoshni hisoblash tartibi` | `namunaviy_mehnat_qollanma.pdf` | 1 | 82.47% |
-| `Har oy xodim qancha pul oladi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 80.14% |
-| `Kun davomida qancha vaqt ishlash kerak?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 80.71% |
-| `Xodim necha kun ta’til oladi?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 84.90% |
-| `Ish jadvalida smena davomiyligi qanday belgilanadi?` | `namunaviy_mehnat_qollanma.pdf` | 2 | 82.50% |
-| `Ishga kirishda qanday shartnoma tuziladi?` | `namunaviy_mehnat_qollanma.pdf` | 1 | 83.40% |
+| `Ish haqi qanday hisoblanadi?` | `sinonim_sinovi.pdf` | 2 | 82.68% |
+| `Maoshni hisoblash tartibi` | `sinonim_sinovi.pdf` | 2 | 84.91% |
+| `Har oy xodim qancha pul oladi?` | `sinonim_sinovi.pdf` | 2 | 83.72% |
+| `Xodim yiliga necha kun dam oladi?` | `sinonim_sinovi.pdf` | 3 | 82.94% |
+| `Ish vaqti va smena qanday belgilanadi?` | `sinonim_sinovi.pdf` | 4 | 84.97% |
+| `Kunlik ish jadvali qaysi vaqtda belgilanadi?` | `sinonim_sinovi.pdf` | 4 | 87.59% |
+| `Ta’til qachon olinadi?` | `sinonim_sinovi.pdf` | 3 | 83.88% |
 
-Docker Compose ichidagi ko'p sahifali test PDF'da ham sinonim va tabiiy ifodalar mos sahifani qaytardi:
+Eng muhim parafraz namunasi: `Ish haqi qanday hisoblanadi?` so'rovi `sinonim_sinovi.pdf` faylidan `Maoshni hisoblash tartibi...` deb nomlangan 2-sahifani birinchi topdi. Ushbu PDF'ning hech bir sahifasida `ish haqi` iborasi yo'q; hujjat matni va sahifa natijasi alohida tekshirildi. Haqiqiy skrinshotlar quyida berilgan.
 
-| So'rov | Hujjat | Sahifa | O'xshashlik |
-|---|---|---:|---:|
-| `Oylik maosh qanday hisoblanadi?` | `namunaviy_semantik_qidiruv.pdf` | 2 | 82.19% |
-| `Har oy xodim qancha pul oladi?` | `namunaviy_semantik_qidiruv.pdf` | 2 | 81.87% |
-| `Xodim yiliga necha kun dam oladi?` | `namunaviy_semantik_qidiruv.pdf` | 5 | 79.72% |
-| `Ish jadvalida smena davomiyligi qanday belgilanadi?` | `namunaviy_semantik_qidiruv.pdf` | 4 | 85.06% |
-
-Eng muhim parafraz namunasi: `Ish haqi qanday hisoblanadi?` so'rovi `sinonim_sinovi.pdf` faylidan `Maoshni hisoblash tartibi...` deb nomlangan 2-sahifani birinchi topdi (80.38%). Ushbu PDF'ning hech bir sahifasida `ish haqi` iborasi yo'q; hujjat matni va sahifa natijasi alohida tekshirildi. [Skrinshot](screenshots/search-results.png) aynan shu so'rov va haqiqiy natijani ko'rsatadi.
-
-Bu foizlar FAISS qaytargan normallashtirilgan vektorlarning cosine similarity qiymatidir; to'g'ri javob ehtimoli sifatida talqin qilinmaydi. Gibrid tartiblash sabab natijalar cosine foizi bo'yicha kamayish tartibida bo'lishi shart emas.
+Foiz normallashtirilgan vektorlarning cosine similarity qiymatiga (sinonim qidiruvida asl va kengaytirilgan so'rov ballarining o'rtachasiga) teng; to'g'ri javob ehtimoli sifatida talqin qilinmaydi. Natijalar ko'rsatilgan foiz bo'yicha kamayish tartibida chiqadi.
 
 ### Skrinshotlar
 
@@ -166,6 +151,16 @@ Ikkala tasvir ham ishlayotgan Django saytidan Chrome headless orqali olingan:
 ![Ma'noQidiruv bosh sahifasi](screenshots/home.png)
 
 ![Namuna PDF bo'yicha haqiqiy qidiruv natijalari](screenshots/search-results.png)
+
+![Maoshni hisoblash tartibi bo'yicha qidiruv](screenshots/salary-phrase.png)
+
+![Har oylik to'lovni so'rash bo'yicha qidiruv](screenshots/monthly-payment.png)
+
+![Yillik dam olish bo'yicha qidiruv](screenshots/annual-rest.png)
+
+![Ish vaqti va smena bo'yicha qidiruv](screenshots/work-hours.png)
+
+![Ta'til vaqti bo'yicha qidiruv](screenshots/leave-time.png)
 
 ## Ma'lum cheklovlar
 
