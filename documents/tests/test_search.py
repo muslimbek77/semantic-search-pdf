@@ -1,0 +1,59 @@
+from django.test import SimpleTestCase, TestCase, override_settings
+from unittest.mock import patch
+from importlib.util import find_spec
+from math import sqrt
+from documents.services.vector_search import semantic_search
+
+class QueryValidationTests(SimpleTestCase):
+    def test_empty_and_too_long_queries_are_rejected(self):
+        with self.assertRaises(ValueError): semantic_search("  ")
+        with self.assertRaises(ValueError): semantic_search("x" * 501)
+
+class SearchTests(TestCase):
+    @override_settings(VECTOR_STORE_DIR="/tmp/ma_no_qidiruv_test_index")
+    @patch("documents.services.index_manager.embed_query", return_value=[[1.0, 0.0]])
+    @patch("documents.services.index_manager.embedding_dimension", return_value=2)
+    def test_empty_ready_index_returns_no_results(self, _dimension, _query):
+        from documents.services.index_manager import search
+        self.assertEqual(search("ish haqi"), [])
+
+    @override_settings(VECTOR_STORE_DIR="/tmp/ma_no_qidiruv_top10_index")
+    @patch("documents.services.index_manager.embed_query", return_value=[[1.0, 0.0]])
+    @patch("documents.services.index_manager.embedding_dimension", return_value=2)
+    @patch("documents.services.index_manager.embed_passages")
+    def test_returns_ten_results_in_descending_similarity(self, passages, _dimension, _query):
+        if find_spec("faiss") is None:
+            self.skipTest("faiss-cpu o'rnatilmagan")
+        from documents.models import Document, PageChunk
+        from documents.services.index_manager import search
+        document = Document.objects.create(title="namuna.pdf", file_hash="b" * 64, status=Document.Status.READY)
+        for i in range(12):
+            PageChunk.objects.create(document=document, page_number=i + 1, chunk_index=0, content=f"chunk {i}")
+        vectors = []
+        for i in range(12):
+            x = 1.0 - i * 0.05
+            vectors.append([x, sqrt(1 - x * x)])
+        passages.return_value = vectors
+        results = search("maosh", limit=10)
+        self.assertEqual(len(results), 10)
+        self.assertEqual([r["chunk"].page_number for r in results], list(range(1, 11)))
+        self.assertEqual([r["score"] for r in results], sorted([r["score"] for r in results], reverse=True))
+
+    @override_settings(VECTOR_STORE_DIR="/tmp/ma_no_qidiruv_processing_index")
+    @patch("documents.services.index_manager.embedding_dimension", return_value=2)
+    @patch("documents.services.index_manager.embed_passages", return_value=[[1.0, 0.0]])
+    def test_index_is_saved_before_processing_document_becomes_ready(self, _passages, _dimension):
+        if find_spec("faiss") is None:
+            self.skipTest("faiss-cpu o'rnatilmagan")
+        import json
+        from pathlib import Path
+        from documents.models import Document, PageChunk
+        from documents.services.index_manager import rebuild_index
+        document = Document.objects.create(title="pending.pdf", file_hash="d" * 64, status=Document.Status.PROCESSING)
+        PageChunk.objects.create(document=document, page_number=2, chunk_index=0, content="Ish vaqti")
+        self.assertEqual(rebuild_index(include_processing_document_id=document.pk), 1)
+        document.refresh_from_db()
+        self.assertEqual(document.status, Document.Status.READY)
+        metadata = json.loads((Path("/tmp/ma_no_qidiruv_processing_index") / "metadata.json").read_text())
+        self.assertEqual(metadata["count"], 1)
+
