@@ -155,7 +155,7 @@ Docker Compose ichidagi ko'p sahifali test PDF'da ham sinonim va tabiiy ifodalar
 | `Xodim yiliga necha kun dam oladi?` | `namunaviy_semantik_qidiruv.pdf` | 5 | 79.72% |
 | `Ish jadvalida smena davomiyligi qanday belgilanadi?` | `namunaviy_semantik_qidiruv.pdf` | 4 | 85.06% |
 
-Eng muhim parafraz namunasi: `Oy yakunida xodimga qancha mablag' beriladi?` so'rovida `maosh`, `hisoblash` yoki `ish haqi` so'zlari yo'q, lekin tizim `sinonim_sinovi.pdf` hujjatining 2-sahifasidagi `Maoshni hisoblash tartibi...` matnini birinchi topdi (83.62%). [Skrinshot](screenshots/search-results.png) shu real qidiruvni ko'rsatadi.
+Eng muhim parafraz namunasi: `Ish haqi qanday hisoblanadi?` so'rovi `sinonim_sinovi.pdf` faylidan `Maoshni hisoblash tartibi...` deb nomlangan 2-sahifani birinchi topdi (80.38%). Ushbu PDF'ning hech bir sahifasida `ish haqi` iborasi yo'q; hujjat matni va sahifa natijasi alohida tekshirildi. [Skrinshot](screenshots/search-results.png) aynan shu so'rov va haqiqiy natijani ko'rsatadi.
 
 Bu foizlar FAISS qaytargan normallashtirilgan vektorlarning cosine similarity qiymatidir; to'g'ri javob ehtimoli sifatida talqin qilinmaydi. Gibrid tartiblash sabab natijalar cosine foizi bo'yicha kamayish tartibida bo'lishi shart emas.
 
