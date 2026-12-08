@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*.sqlite3
+.env
+.venv/
+venv/
+media/
+vector_store/*
+!vector_store/.gitkeep
+model_cache/
+staticfiles/
+.pytest_cache/

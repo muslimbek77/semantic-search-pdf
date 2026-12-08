@@ -1,0 +1,613 @@
+# PROJECT: UZBEK DOCUMENT SEMANTIC SEARCH
+
+You are a senior Python/Django engineer and AI search systems architect. Build a complete, working, production-oriented web application from scratch.
+
+Do not merely explain the implementation. Create the actual project files, write the code, install dependencies where possible, run tests, fix errors, and prepare the project for GitHub submission.
+
+## 1. PROJECT OBJECTIVE
+
+Build an Uzbek-language semantic search web application that allows users to upload PDF documents and search across their contents using natural-language queries.
+
+Example:
+
+User query:
+"Xodimning ish haqi qanday hisoblanadi?"
+
+Document text:
+"Mehnat shartnomasiga muvofiq xodimga har oyda belgilangan miqdorda ish haqi to'lanadi."
+
+The application must find semantically relevant content even when the exact query words do not occur in the document.
+
+The application must work without paid APIs, external AI services, or API keys.
+
+## 2. REQUIRED TECHNOLOGIES
+
+Backend:
+- Python 3.11+
+- Django 5.2+
+- Django Templates
+- Django ORM
+
+AI and semantic search:
+- sentence-transformers
+- Model: intfloat/multilingual-e5-base
+- FAISS CPU
+- NumPy
+- PyTorch CPU
+
+PDF processing:
+- PyMuPDF (fitz)
+- Optional OCR support using Tesseract
+
+Database:
+- SQLite
+
+Infrastructure:
+- Docker
+- Docker Compose
+- Gunicorn
+- Redis
+- Celery for asynchronous PDF processing
+
+Frontend:
+- HTML5
+- Bootstrap 5
+- Vanilla JavaScript
+- Bootstrap Icons
+
+All application features must work locally without paid services.
+
+## 3. PROJECT ARCHITECTURE
+
+Create a modular Django architecture.
+
+Project structure:
+
+semantic-search/
+    config/
+        settings.py
+        urls.py
+        celery.py
+        wsgi.py
+
+    documents/
+        models.py
+        views.py
+        urls.py
+        forms.py
+        admin.py
+
+        services/
+            pdf_processor.py
+            text_chunker.py
+            embedding_service.py
+            vector_search.py
+            index_manager.py
+
+        tasks.py
+
+        templates/
+            documents/
+                base.html
+                index.html
+                document_list.html
+                search_results.html
+                document_detail.html
+
+        static/
+            css/
+                style.css
+            js/
+                app.js
+
+        tests/
+            test_pdf_processor.py
+            test_embedding.py
+            test_search.py
+            test_documents.py
+
+    media/
+    vector_store/
+    sample_documents/
+    screenshots/
+
+    Dockerfile
+    docker-compose.yml
+    requirements.txt
+    .env.example
+    .gitignore
+    README.md
+    manage.py
+
+You may improve this structure if technically necessary.
+
+## 4. DATABASE MODELS
+
+Create the following models.
+
+### Document
+
+Fields:
+- id
+- title
+- file
+- file_hash (SHA256)
+- total_pages
+- status: pending, processing, ready, failed
+- error_message
+- uploaded_at
+- processed_at
+
+Requirements:
+- Validate PDF files.
+- Prevent duplicate uploads using SHA256.
+- Display document processing status.
+- Allow document deletion.
+- Delete associated chunks and vector entries when a document is deleted.
+
+### PageChunk
+
+Fields:
+- id
+- document (ForeignKey)
+- page_number
+- chunk_index
+- content
+- created_at
+
+Each chunk must preserve its original PDF page number.
+
+Use database transactions where appropriate.
+
+## 5. PDF PROCESSING
+
+Use PyMuPDF.
+
+Requirements:
+1. Extract text from every PDF page.
+2. Preserve page numbers.
+3. Remove unnecessary whitespace.
+4. Normalize extracted text without destroying Uzbek characters.
+5. Split text into overlapping chunks.
+6. Recommended chunk size: 400–500 tokens.
+7. Recommended overlap: 60–80 tokens.
+8. Never combine text from different PDF pages into one chunk.
+9. Skip empty pages.
+10. Handle corrupted or password-protected PDFs gracefully.
+
+Support Uzbek Latin and Cyrillic characters.
+
+When a PDF contains scanned images rather than selectable text:
+- Detect pages with no extractable text.
+- Mark the document appropriately or report that OCR is needed.
+- If optional OCR is implemented, make it configurable.
+- Do not silently claim that scanned PDFs were successfully indexed.
+
+## 6. EMBEDDING ENGINE
+
+Use:
+
+intfloat/multilingual-e5-base
+
+Load the model locally through Sentence Transformers.
+
+IMPORTANT: Follow the E5 model's required input prefixes.
+
+For document chunks:
+"passage: {text}"
+
+For search queries:
+"query: {user_query}"
+
+Requirements:
+- Normalize embeddings.
+- Generate embeddings in batches.
+- Use CPU by default.
+- Support optional CUDA when available.
+- Never require an API key.
+- Cache the loaded model rather than loading it for every request.
+- Handle model download errors clearly.
+- Store model name and embedding dimension in index metadata.
+
+The model should be downloaded during the first initialization and reused from a persistent Docker volume.
+
+## 7. VECTOR SEARCH
+
+Use FAISS IndexFlatIP.
+
+Since vectors are normalized, inner product represents cosine similarity.
+
+Search algorithm:
+
+1. Receive user query.
+2. Validate the query.
+3. Generate query embedding using the E5 query prefix.
+4. Search FAISS index.
+5. Retrieve the closest chunks.
+6. Return the top 10 results.
+7. Sort results by similarity descending.
+
+Similarity calculation:
+
+cosine_similarity = dot(query_vector, document_vector)
+
+display_percentage = cosine_similarity * 100
+
+IMPORTANT:
+- Clearly describe this as a similarity score, NOT a probability or confidence percentage.
+- Do not arbitrarily add points or manipulate scores.
+- Clamp displayed values to the 0–100 range.
+- Keep the original raw score internally.
+- Explain this scoring approach in README.
+
+Handle an empty index gracefully.
+
+## 8. VECTOR INDEX MANAGEMENT
+
+Build a reliable index management system.
+
+Requirements:
+- Persist FAISS index on disk.
+- Persist the mapping between FAISS vector IDs and PageChunk IDs.
+- Store index metadata.
+- Rebuild index after successful document processing.
+- Update index after document deletion.
+- Avoid stale vectors.
+- Use atomic index file replacement to prevent corruption.
+- Protect concurrent index updates with a lock.
+- Reconstruct the index from database chunks if index files are missing or invalid.
+- Ensure that index and metadata remain synchronized.
+
+Do not rely on an in-memory FAISS index alone.
+
+## 9. CELERY BACKGROUND PROCESSING
+
+Use Redis and Celery.
+
+When a PDF is uploaded:
+1. Save the file.
+2. Create a Document record.
+3. Set status to pending.
+4. Enqueue the processing task.
+5. Set status to processing.
+6. Extract PDF text.
+7. Create chunks.
+8. Generate embeddings.
+9. Update FAISS index.
+10. Set status to ready.
+
+If processing fails:
+- Set status to failed.
+- Store a readable error message.
+- Allow retrying the processing task.
+
+The UI must update processing status without requiring manual page refresh. Implement lightweight polling using JavaScript.
+
+## 10. WEB INTERFACE
+
+Create a professional, modern, minimal interface.
+
+All user-facing text must be in Uzbek Latin.
+
+Application title:
+"Ma'noQidiruv"
+
+Subtitle:
+"PDF hujjatlar ichidan ma'no bo'yicha aqlli qidiruv"
+
+Design requirements:
+- Modern white background.
+- Dark navy text.
+- Blue accent color.
+- Responsive layout.
+- Clean typography.
+- Rounded cards.
+- Subtle shadows.
+- Clear spacing.
+- Mobile-friendly interface.
+
+### Main page
+
+Header:
+- Ma'noQidiruv logo/title.
+- Hujjatlar.
+- Qidiruv haqida.
+
+Main section:
+- Large search field centered on the page.
+- Placeholder: "Masalan: Ish haqi qanday hisoblanadi?"
+- Search button: "Qidirish".
+- Enter key must trigger search.
+
+### Document upload section
+
+Add:
+- Drag-and-drop PDF upload.
+- Browse files button.
+- Upload progress indicator.
+- Uploaded document list.
+- File name.
+- Number of pages.
+- Upload date.
+- Processing status.
+- Delete button.
+- Retry button for failed documents.
+
+Status labels:
+- Kutilmoqda
+- Qayta ishlanmoqda
+- Tayyor
+- Xatolik
+
+Only ready documents should participate in search.
+
+### Search results
+
+Display exactly the top 10 results when at least 10 relevant chunks are available. Otherwise show all available results.
+
+Each result must contain:
+- Document filename.
+- PDF page number.
+- Extracted text snippet.
+- Similarity percentage.
+- Visual similarity indicator.
+
+Example:
+
+Hujjat: Mehnat kodeksi.pdf
+
+Sahifa: 24
+
+O'xshashlik: 87.45%
+
+Matn:
+"Xodimga ish haqi mehnat shartnomasida belgilangan tartibda to'lanadi..."
+
+Add:
+- Highlight relevant matching text where practical.
+- Clickable document name.
+- Link to open the original PDF at the relevant page when the browser supports PDF page navigation.
+- Clear empty-state message.
+- Loading state during search.
+- Error messages in Uzbek.
+
+Do not generate fake search results.
+
+## 11. REST API (OPTIONAL BUT RECOMMENDED)
+
+Implement Django endpoints:
+
+POST /api/documents/upload/
+GET /api/documents/
+GET /api/documents/{id}/
+DELETE /api/documents/{id}/
+POST /api/documents/{id}/retry/
+GET /api/search/?q=...
+GET /api/documents/{id}/status/
+
+Use appropriate HTTP status codes and validation.
+
+## 12. DOCKER CONFIGURATION
+
+The project must start using:
+
+docker compose up --build
+
+Services:
+- web
+- worker
+- redis
+
+Requirements:
+- SQLite database stored in a persistent volume.
+- Uploaded PDF files stored in a persistent volume.
+- FAISS index stored in a persistent volume.
+- Hugging Face model cache stored in a persistent volume.
+- Web and worker must share the same required storage.
+- Automatic Django migrations.
+- Gunicorn for serving the application.
+- Health checks for services where practical.
+- Restart policies.
+- Environment variables configurable through .env.
+
+Provide a second command for creating an optional Django superuser if needed.
+
+The first startup may download the embedding model. Explain this in README. Subsequent startups must reuse the downloaded model.
+
+## 13. SECURITY AND VALIDATION
+
+Implement:
+- PDF extension and MIME validation.
+- File size limit.
+- Safe file naming.
+- Duplicate detection.
+- Query length validation.
+- CSRF protection.
+- Safe template rendering.
+- Error handling.
+- File deletion cleanup.
+- No hardcoded secrets.
+
+Login is not required.
+
+## 14. TESTING
+
+Write meaningful automated tests.
+
+Test at least:
+
+1. PDF upload.
+2. Invalid file rejection.
+3. Duplicate PDF detection.
+4. PDF page text extraction.
+5. Chunk generation.
+6. Page number preservation.
+7. Embedding generation.
+8. Semantic search.
+9. Top-10 ordering.
+10. Document deletion and index consistency.
+11. Empty index behavior.
+12. Processing failure handling.
+
+Mock expensive model operations in unit tests where appropriate.
+
+Also run at least one real integration test using the actual embedding model if resources allow.
+
+## 15. SAMPLE DOCUMENT AND DEMONSTRATION
+
+Create at least one original Uzbek-language sample PDF containing meaningful sections on:
+
+- Mehnat shartnomasi.
+- Ish haqi hisoblash.
+- Mehnat ta'tili.
+- Ish vaqti.
+- Xodim huquqlari.
+- Mehnat intizomi.
+
+Use this PDF to verify semantic retrieval.
+
+Test at least these five queries:
+
+1. "Ish haqi qanday hisoblanadi?"
+2. "Xodim necha kun dam olishi mumkin?"
+3. "Mehnat shartnomasi qanday tuziladi?"
+4. "Kunlik ish vaqti qancha?"
+5. "Ish beruvchi xodimga qanday majburiyatlarga ega?"
+
+IMPORTANT:
+- Execute the actual searches.
+- Record actual returned document names, page numbers, and similarity scores.
+- Do not invent or manually fabricate retrieval results.
+- Capture genuine screenshots of the running application and its actual results.
+- Save screenshots inside screenshots/.
+- Include these screenshots in README.
+- Clearly identify the sample PDF as a demonstration document, not an official legal source.
+
+If browser automation is available, use Playwright to capture screenshots. Otherwise provide a reproducible manual screenshot procedure and do not pretend screenshots were captured.
+
+## 16. README DOCUMENTATION
+
+Write a complete README.md in Uzbek Latin.
+
+Include:
+
+1. Project overview.
+2. Main features.
+3. Technology stack.
+4. System architecture.
+5. Installation requirements.
+6. Docker startup instructions.
+7. First model download explanation.
+8. How to upload PDFs.
+9. How semantic search works.
+10. Why multilingual-e5-base was selected.
+11. Why FAISS was selected.
+12. Explanation of E5 prefixes.
+13. Chunking strategy.
+14. Cosine similarity formula.
+15. Explanation of similarity percentages.
+16. At least five real test queries and actual results.
+17. Genuine screenshots.
+18. Known limitations.
+19. Possible future improvements.
+20. Troubleshooting.
+21. Project directory structure.
+
+Discuss limitations such as:
+- Scanned PDF documents without OCR.
+- Poor-quality PDF text extraction.
+- Very short or ambiguous queries.
+- Domain-specific terminology.
+- Semantic similarity not being equivalent to factual correctness.
+- CPU inference performance.
+- Multilingual model limitations for specialized Uzbek terminology.
+
+Suggest improvements such as:
+- OCR integration.
+- Hybrid search combining BM25 and vector search.
+- Reranking using a cross-encoder.
+- Better domain-specific Uzbek embeddings.
+- Query expansion.
+- Advanced document metadata filtering.
+
+## 17. GITHUB AND CODE QUALITY
+
+Use clean, readable, modular code.
+
+Requirements:
+- PEP 8.
+- Type hints where useful.
+- Docstrings for important services.
+- Meaningful variable and function names.
+- No unnecessary abstractions.
+- No hardcoded paths.
+- No API keys.
+- No unused dependencies.
+- No placeholder implementations.
+- No fake success responses.
+- No TODOs for core functionality.
+
+Use incremental Git commits if the repository is initialized.
+
+Suggested commits:
+1. Initial Django project and Docker setup.
+2. Document models and PDF upload.
+3. PDF extraction and chunking.
+4. Embedding engine integration.
+5. FAISS vector search.
+6. Celery background processing.
+7. Uzbek frontend.
+8. Automated tests.
+9. README and screenshots.
+10. Final bug fixes.
+
+Do not expose credentials or commit local secrets.
+
+Do not push to a remote repository without explicit authorization.
+
+## 18. FINAL ACCEPTANCE CRITERIA
+
+Before declaring the project complete, verify:
+
+- Docker Compose starts successfully.
+- Django migrations work.
+- Web application opens in a browser.
+- PDF upload works.
+- Processing status updates.
+- Embeddings are generated locally.
+- FAISS index is saved.
+- Semantic search returns relevant results.
+- Results are sorted by similarity.
+- Page numbers are correct.
+- Top 10 results are returned when available.
+- Deleting a document removes its searchable content.
+- Restarting Docker does not lose documents or indexes.
+- README is complete and in Uzbek.
+- Actual test results and screenshots are included where successfully generated.
+- Automated tests pass.
+
+## 19. EXECUTION INSTRUCTIONS
+
+Work autonomously and complete the implementation.
+
+First inspect the current working directory. If it is empty, initialize the project. If files already exist, inspect them before modifying anything.
+
+Do not stop after generating the architecture or initial files.
+
+Implement all core functionality, run the application, execute tests, inspect errors, and fix them.
+
+If a technical requirement cannot be completed due to environment limitations, explain the exact limitation and provide the closest working alternative.
+
+At the end, provide a concise final report in Uzbek containing:
+
+1. What was implemented.
+2. Project directory.
+3. Startup commands.
+4. Test results.
+5. Screenshot locations.
+6. Git commit history.
+7. Any remaining limitations.
+
+The final deliverable must be a runnable project, not just example code.
+
+START IMPLEMENTATION NOW.
