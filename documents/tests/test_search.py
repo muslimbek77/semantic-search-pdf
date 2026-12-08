@@ -102,15 +102,15 @@ class SearchTests(TestCase):
     @patch("documents.services.index_manager.embed_passages", return_value=[
         [0.7, sqrt(1 - 0.7 * 0.7)], [1.0, 0.0],
     ])
-    def test_synonym_expanded_embedding_can_change_dense_order(self, _passages, _dimension, _query, _bm25):
+    def test_work_and_salary_paraphrase_can_rank_without_shared_keywords(self, _passages, _dimension, _query, _bm25):
         if find_spec("faiss") is None:
             self.skipTest("faiss-cpu o'rnatilmagan")
         from documents.models import Document, PageChunk
         from documents.services.index_manager import search
         document = Document.objects.create(title="mehnat.pdf", file_hash="a" * 64, status=Document.Status.READY)
-        PageChunk.objects.create(document=document, page_number=1, chunk_index=0, content="Ish haqi va oylik maosh.")
-        PageChunk.objects.create(document=document, page_number=2, chunk_index=0, content="Yillik mehnat ta'tili va dam olish.")
-        results = search("Har oy xodim qancha pul oladi?", limit=2)
+        PageChunk.objects.create(document=document, page_number=1, chunk_index=0, content="Maoshni hisoblash tartibi lavozim maoshi, ishlangan vaqt va ustamalar asosida belgilanadi.")
+        PageChunk.objects.create(document=document, page_number=2, chunk_index=0, content="Mehnat shartnomasida xodimning lavozimi, vazifalari, ish joyi va ish boshlash sanasi ko'rsatiladi.")
+        results = search("Ish haqi qanday hisoblanadi?", limit=2)
         self.assertEqual(results[0]["chunk"].page_number, 1)
         self.assertAlmostEqual(results[0]["score"], 0.7, places=5)
         self.assertEqual(_query.call_count, 2)

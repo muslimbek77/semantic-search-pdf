@@ -120,6 +120,8 @@ Interfeysdagi foiz **o'xshashlik balli** bo'lib, ehtimollik yoki ishonch foizi e
 
 Asl so'rov E5 modeliga yuboriladi. Taniqli mehnat mavzusi bo'lsa, kengaytirilgan sinonim so'rovi ham E5'ga yuborilib, ikki cosine natija o'rtachalanadi. Mahalliy BM25 leksik qidiruvi ham shu sinonimlarni ishlatadi; kengaytirgich o'zbek lotin/kirill yozuvi va apostrof ko'rinishlarini normallashtiradi. Masalan, `oylik maosh` → `ish haqi`, `mehnat haqi`; `necha kun dam oladi` → `mehnat ta'tili`, `ta'til kunlari`. Ish vaqti, mehnat shartnomasi, huquq va majburiyat iboralari ham qamrab olingan. Lug'atda yo'q so'rovlar asl E5 embeddingi bilan odatdagidek semantik qidiriladi.
 
+Kalit so'zlari farqli bo'lgan holat ham real E5 bilan tekshirildi: `Ish haqi qanday hisoblanadi?` so'rovi uchun `Maoshni hisoblash tartibi lavozim maoshi, ishlangan vaqt va ustamalar asosida belgilanadi` parchasi tegishli deb topildi. Asl E5 so'rovi yakka holda shartnoma parchasini 0.815 bilan birinchi qo'ygan, ma'nodosh so'rovni ham hisoblaganda maosh parchasi birinchi bo'lib, kengaytirilgan cosine'i 0.856 bo'lgan. Interfeysda esa asl so'rovning o'zgarmagan cosine foizi ko'rsatiladi.
+
 FAISS semantik qidiruvi va BM25 leksik qidiruvining tartiblari Reciprocal Rank Fusion (RRF, `k=60`) bilan birlashadi; kengaytirilgan mehnat atamalari BM25'da biroz yuqori vaznga ega. Bu noto'g'ri yaqin mavzuni qaytarish o'rniga aniq sohaga oid bo'lakni ko'taradi. UI/API'dagi foiz faqat asl so'rov bilan hisoblangan xom E5 cosine qiymatidir, kengaytirilgan embedding, BM25 yoki RRF balli emas.
 
 ## Tekshiruvlar va namoyish so'rovlari
