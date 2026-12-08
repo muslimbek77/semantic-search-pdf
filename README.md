@@ -2,7 +2,7 @@
 
 PDF hujjatlar ichidan o'zbek tilida ma'no bo'yicha qidiruv qiluvchi Django ilovasi. Hujjatlar SQLite'da ro'yxatga olinadi, matn sahifalar kesimida ajratiladi, mahalliy `intfloat/multilingual-e5-base` modeli bilan vektorlashtiriladi va FAISS CPU indeksida saqlanadi. Pullik API kaliti yoki tashqi inference xizmati ishlatilmaydi.
 
-> `sample_documents/namunaviy_mehnat_qollanma.pdf` faqat dastur namoyishi uchun yozilgan; u rasmiy huquqiy manba emas.
+> `sample_documents/` ichidagi PDF'lar faqat dastur namoyishi va qidiruv sinovi uchun yozilgan; ular rasmiy huquqiy manba emas. `sinonim_sinovi.pdf` kalit iboralari ataylab boshqacha yozilgan paraphrase sinovidir.
 
 ## Imkoniyatlar
 
@@ -155,6 +155,8 @@ Docker Compose ichidagi ko'p sahifali test PDF'da ham sinonim va tabiiy ifodalar
 | `Xodim yiliga necha kun dam oladi?` | `namunaviy_semantik_qidiruv.pdf` | 5 | 79.72% |
 | `Ish jadvalida smena davomiyligi qanday belgilanadi?` | `namunaviy_semantik_qidiruv.pdf` | 4 | 85.06% |
 
+Eng muhim parafraz namunasi: `Oy yakunida xodimga qancha mablag' beriladi?` so'rovida `maosh`, `hisoblash` yoki `ish haqi` so'zlari yo'q, lekin tizim `sinonim_sinovi.pdf` hujjatining 2-sahifasidagi `Maoshni hisoblash tartibi...` matnini birinchi topdi (83.62%). [Skrinshot](screenshots/search-results.png) shu real qidiruvni ko'rsatadi.
+
 Bu foizlar FAISS qaytargan normallashtirilgan vektorlarning cosine similarity qiymatidir; to'g'ri javob ehtimoli sifatida talqin qilinmaydi. Gibrid tartiblash sabab natijalar cosine foizi bo'yicha kamayish tartibida bo'lishi shart emas.
 
 ### Skrinshotlar
@@ -194,7 +196,7 @@ documents/services/      PDF, chunking, embedding, FAISS xizmatlari
 documents/templates/     Uzbek Django shablonlari
 documents/static/        CSS va JavaScript
 media/                   Yuklangan PDF'lar (gitga kiritilmaydi)
-sample_documents/        Namoyish PDF
+sample_documents/        Namoyish PDF va parafraz sinov PDF'i
 screenshots/             Haqiqiy UI skrinshotlari
 vector_store/            Diskdagi FAISS indeksi va metadata
 Dockerfile               Python web/worker tasviri
