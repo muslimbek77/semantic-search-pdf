@@ -7,7 +7,8 @@ from contextlib import contextmanager
 from pathlib import Path
 import numpy as np
 from django.conf import settings
-from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 from documents.models import Document, PageChunk
 from .embedding_service import embed_passages, embed_query, embedding_dimension
 
@@ -73,10 +74,17 @@ def _save(index, mapping: list[int], dimension: int):
     metadata = {"model_name": settings.EMBEDDING_MODEL, "dimension": dimension, "count": len(mapping)}
     _atomic_write(meta_path, lambda temp: temp.write_text(json.dumps(metadata, ensure_ascii=False), encoding="utf-8"))
 
-def rebuild_index():
-    """Re-embed every ready chunk and atomically refresh index files under a lock."""
+def rebuild_index(include_processing_document_id: int | None = None):
+    """Re-embed chunks and refresh the index under an exclusive lock.
+
+    A processing document can be marked ready before releasing the same lock,
+    so users never see READY before its vectors are searchable.
+    """
     with _index_lock():
-        chunks = list(PageChunk.objects.filter(document__status=Document.Status.READY).select_related("document").order_by("id"))
+        eligible = Q(document__status=Document.Status.READY)
+        if include_processing_document_id is not None:
+            eligible |= Q(document_id=include_processing_document_id, document__status=Document.Status.PROCESSING)
+        chunks = list(PageChunk.objects.filter(eligible).select_related("document").order_by("id"))
         faiss = _faiss()
         if chunks:
             dimension = embedding_dimension()
@@ -93,6 +101,10 @@ def rebuild_index():
             faiss.normalize_L2(vectors)
             index.add(vectors)
         _save(index, mapping, dimension)
+        if include_processing_document_id is not None:
+            Document.objects.filter(pk=include_processing_document_id, status=Document.Status.PROCESSING).update(
+                status=Document.Status.READY, processed_at=timezone.now(), error_message=""
+            )
         return len(mapping)
 
 def _read_index():

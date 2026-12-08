@@ -1,7 +1,6 @@
 """Background PDF indexing task, also usable synchronously in local mode."""
 from celery import shared_task
 from django.db import transaction
-from django.utils import timezone
 from documents.models import Document, PageChunk
 from documents.services.pdf_processor import extract_pdf_pages
 from documents.services.text_chunker import chunk_pages
@@ -23,11 +22,11 @@ def process_document(self, document_id: int):
             document.chunks.all().delete()
             PageChunk.objects.bulk_create([PageChunk(document=document, **item) for item in chunks])
             document.total_pages = page_count
-            document.status = Document.Status.READY
+            document.status = Document.Status.PROCESSING
             document.error_message = ""
-            document.processed_at = timezone.now()
+            document.processed_at = None
             document.save(update_fields=["total_pages", "status", "error_message", "processed_at"])
-        rebuild_index()
+        rebuild_index(include_processing_document_id=document_id)
         return {"document_id": document_id, "chunks": len(chunks), "status": "ready"}
     except Exception as exc:
         Document.objects.filter(pk=document_id).update(status=Document.Status.FAILED, error_message=str(exc)[:2000])
