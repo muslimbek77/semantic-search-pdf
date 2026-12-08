@@ -1,0 +1,69 @@
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+  web:
+    build: .
+    restart: unless-stopped
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1}
+      DATABASE_PATH: /app/data/db.sqlite3
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-intfloat/multilingual-e5-base}
+      EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cpu}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_TASK_ALWAYS_EAGER: "0"
+      HF_HOME: /app/model_cache
+    ports:
+      - "8000:8000"
+    volumes:
+      - app_data:/app/data
+      - uploads:/app/media
+      - vector_index:/app/vector_store
+      - model_cache:/app/model_cache
+    command: sh -c "mkdir -p /app/data && python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --timeout 180"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=4)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      redis:
+        condition: service_healthy
+  worker:
+    build: .
+    restart: unless-stopped
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:-}
+      DJANGO_DEBUG: ${DJANGO_DEBUG:-0}
+      DATABASE_PATH: /app/data/db.sqlite3
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-intfloat/multilingual-e5-base}
+      EMBEDDING_DEVICE: ${EMBEDDING_DEVICE:-cpu}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-25}
+      REDIS_URL: redis://redis:6379/0
+      CELERY_TASK_ALWAYS_EAGER: "0"
+      HF_HOME: /app/model_cache
+    command: celery -A config worker --loglevel=INFO --concurrency=1
+    volumes:
+      - app_data:/app/data
+      - uploads:/app/media
+      - vector_index:/app/vector_store
+      - model_cache:/app/model_cache
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+volumes:
+  app_data:
+  uploads:
+  vector_index:
+  model_cache:
