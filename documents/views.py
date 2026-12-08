@@ -9,6 +9,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 from .forms import DocumentUploadForm
 from .models import Document
+from .services.query_expander import highlight_terms_for_query
 from .services.vector_search import semantic_search
 from .tasks import process_document
 
@@ -99,7 +100,7 @@ def search_api(request):
                            "page": chunk.page_number, "content": chunk.content, "score": score,
                            "percentage": max(0.0, min(100.0, score * 100)),
                            "url": f"{chunk.document.file.url}#page={chunk.page_number}"})
-    return JsonResponse({"query": query, "results": serialized})
+    return JsonResponse({"query": query, "highlight_terms": highlight_terms_for_query(query), "results": serialized})
 
 def document_list_page(request):
     return render(request, "documents/document_list.html", {"documents": Document.objects.order_by("-uploaded_at")})

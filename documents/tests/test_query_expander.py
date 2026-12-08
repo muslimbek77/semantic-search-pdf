@@ -1,6 +1,6 @@
 from django.test import SimpleTestCase
 
-from documents.services.query_expander import expand_uzbek_query
+from documents.services.query_expander import expand_uzbek_query, highlight_terms_for_query
 
 
 class QueryExpansionTests(SimpleTestCase):
@@ -21,3 +21,11 @@ class QueryExpansionTests(SimpleTestCase):
     def test_unknown_topic_is_left_unchanged(self):
         query = "Qora tuynuklar qanday paydo bo'ladi?"
         self.assertEqual(expand_uzbek_query(query), query)
+
+    def test_salary_query_provides_inflected_synonyms_for_result_highlighting(self):
+        terms = highlight_terms_for_query("Ish haqi qanday hisoblanadi?")
+        self.assertIn("maoshni", terms)
+        self.assertIn("hisoblash", terms)
+
+    def test_unknown_topic_has_no_semantic_highlight_terms(self):
+        self.assertEqual(highlight_terms_for_query("Qora tuynuklar qanday paydo bo'ladi?"), [])

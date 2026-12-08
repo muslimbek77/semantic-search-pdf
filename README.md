@@ -122,11 +122,11 @@ Asl so'rov E5 modeliga yuboriladi. Taniqli mehnat mavzusi bo'lsa, kengaytirilgan
 
 Kalit so'zlari farqli bo'lgan holat ham real E5 bilan tekshirildi: `Ish haqi qanday hisoblanadi?` so'rovi uchun `Maoshni hisoblash tartibi lavozim maoshi, ishlangan vaqt va ustamalar asosida belgilanadi` parchasi tegishli deb topildi. Asl E5 so'rovi yakka holda shartnoma parchasini 0.815 bilan birinchi qo'ygan, ma'nodosh so'rovni ham hisoblaganda maosh parchasi birinchi bo'lib, kengaytirilgan cosine'i 0.856 bo'lgan. Interfeysda esa asl so'rovning o'zgarmagan cosine foizi ko'rsatiladi.
 
-FAISS semantik qidiruvi va BM25 leksik qidiruvining tartiblari Reciprocal Rank Fusion (RRF, `k=60`) bilan birlashadi; kengaytirilgan mehnat atamalari BM25'da biroz yuqori vaznga ega. Bu noto'g'ri yaqin mavzuni qaytarish o'rniga aniq sohaga oid bo'lakni ko'taradi. UI/API'dagi foiz faqat asl so'rov bilan hisoblangan xom E5 cosine qiymatidir, kengaytirilgan embedding, BM25 yoki RRF balli emas.
+FAISS semantik qidiruvi va BM25 leksik qidiruvining tartiblari Reciprocal Rank Fusion (RRF, `k=60`) bilan birlashadi; kengaytirilgan mehnat atamalari BM25'da biroz yuqori vaznga ega. Topilgan iboralar va semantik sinonimlar natija matnida sariq rang bilan, to'liq so'z chegaralari bo'yicha belgilanadi (masalan, `ish haqi` qidiruvida `maoshni` va `hisoblash`). UI/API'dagi foiz faqat asl so'rov bilan hisoblangan xom E5 cosine qiymatidir, kengaytirilgan embedding, BM25 yoki RRF balli emas.
 
 ## Tekshiruvlar va namoyish so'rovlari
 
-Testlar Django `manage.py test documents.tests` orqali ishga tushadi. Joriy tekshiruv: **25 test o'tdi** (PDF, token chunking, E5, Uzbek sinonimlar va qidiruv). Mahalliy namuna hujjat token chegaralari bilan qayta indekslandi; 8 ta o'zbekcha savolning barchasi to'g'ri sahifani birinchi qaytardi. Docker Compose ham qayta yig'ilib, worker orqali 6 sahifali PDF qayta indekslandi. Jadvaldagi natijalar haqiqiy Django API/ishga tushgan Docker API so'rovlaridan olingan, javoblar HTTP 200 bo'ldi.
+Testlar Django `manage.py test documents.tests` orqali ishga tushadi. Joriy tekshiruv: **28 test o'tdi** (PDF, token chunking, E5, sinonimlar, highlight API va qidiruv). Mahalliy namuna hujjat token chegaralari bilan qayta indekslandi; 8 ta o'zbekcha savolning barchasi to'g'ri sahifani birinchi qaytardi. Docker Compose ham qayta yig'ilib, worker orqali 6 sahifali PDF qayta indekslandi. Jadvaldagi natijalar haqiqiy Django API/ishga tushgan Docker API so'rovlaridan olingan, javoblar HTTP 200 bo'ldi.
 
 Namuna hujjat bo'yicha bajarilgan haqiqiy so'rovlar:
 

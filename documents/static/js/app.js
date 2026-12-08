@@ -1,9 +1,17 @@
 (() => {
-  const appendHighlighted=(element,text,query)=>{
-    const terms=query.split(/\s+/).filter(term=>term.length>2).map(term=>term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+  const appendHighlighted=(element,text,query,semanticTerms=[])=>{
+    const queryTerms=query.match(/[\p{L}\p{N}]+/gu)||[];
+    const terms=[...new Set([...queryTerms,...semanticTerms])].filter(term=>term.length>2).sort((a,b)=>b.length-a.length);
     if(!terms.length){element.textContent=text;return;}
-    const pattern=new RegExp(`(${terms.join('|')})`,'gi');let cursor=0,match;
-    while((match=pattern.exec(text))!==null){element.append(document.createTextNode(text.slice(cursor,match.index)));const mark=document.createElement('mark');mark.textContent=match[0];element.append(mark);cursor=pattern.lastIndex;}
+    const escaped=terms.map(term=>term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
+    const boundary='[^\\p{L}\\p{M}\\p{N}_]';
+    const pattern=new RegExp(`(^|${boundary})(${escaped.join('|')})(?=$|${boundary})`,'giu');let cursor=0,match;
+    while((match=pattern.exec(text))!==null){
+      const start=match.index+match[1].length,end=start+match[2].length;
+      element.append(document.createTextNode(text.slice(cursor,start)));
+      const mark=document.createElement('mark');mark.textContent=match[2];element.append(mark);
+      cursor=end;pattern.lastIndex=end;
+    }
     element.append(document.createTextNode(text.slice(cursor)));
   };
   const cookie = name => document.cookie.split('; ').find(row => row.startsWith(name + '='))?.split('=')[1] || '';
@@ -21,13 +29,13 @@
       const response = await fetch(`${form.action}?q=${encodeURIComponent(query)}`, {headers:{'Accept':'application/json'}});
       const data = await response.json(); if (!response.ok) throw new Error(data.error || 'Qidiruvda xatolik yuz berdi.');
       if (!data.results.length) { const empty = document.createElement('div'); empty.className='result-card text-center text-secondary'; empty.textContent='Mos matn topilmadi. Hujjat yuklangan va “Tayyor” holatida ekanini tekshiring.'; results.append(empty); return; }
-      const note=document.createElement('p'); note.className='result-note'; note.textContent='Natijalar ma’no o‘xshashligi va o‘zbekcha atama sinonimlari bo‘yicha saralandi. Foiz E5 modelining cosine o‘xshashligini ko‘rsatadi.'; results.append(note);
+      const note=document.createElement('p'); note.className='result-note'; note.textContent='Natijalar ma’no o‘xshashligi va o‘zbekcha atama sinonimlari bo‘yicha saralandi. Sariq belgilarda so‘rov so‘zlari va mos ma’nodoshlar ko‘rsatilgan. Foiz E5 modelining cosine o‘xshashligini ko‘rsatadi.'; results.append(note);
       data.results.forEach(result => {
         const card=document.createElement('article'); card.className='result-card';
         const head=document.createElement('div'); head.className='result-head';
         const title=document.createElement('div'); const link=document.createElement('a'); link.href=result.url; link.target='_blank'; link.rel='noopener'; link.textContent=result.document; title.append(link);
         const meta=document.createElement('div'); meta.className='result-meta'; meta.textContent=`Sahifa: ${result.page}`; head.append(title,meta);
-        const text=document.createElement('p'); text.className='result-text'; appendHighlighted(text,result.content,query);
+        const text=document.createElement('p'); text.className='result-text'; appendHighlighted(text,result.content,query,data.highlight_terms||[]);
         const score=document.createElement('div'); score.className='score-line'; const label=document.createElement('span'); label.textContent=`O'xshashlik: ${result.percentage.toFixed(2)}%`;
         const track=document.createElement('div'); track.className='score-track'; const bar=document.createElement('span'); bar.style.width=`${result.percentage}%`; track.append(bar); score.append(label,track);
         card.append(head,text,score); results.append(card);

@@ -10,6 +10,13 @@ PDF = b"%PDF-1.4\n%test\n"
 
 @override_settings(MEDIA_ROOT="/tmp/ma_no_qidiruv_test_media")
 class DocumentAPITests(TestCase):
+    @patch("documents.views.semantic_search", return_value=[])
+    def test_search_api_returns_semantic_terms_for_highlighting(self, _search):
+        response = self.client.get(reverse("search-api"), {"q": "Ish haqi qanday hisoblanadi?"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("maoshni", response.json()["highlight_terms"])
+        self.assertIn("hisoblash", response.json()["highlight_terms"])
+
     @patch("documents.views.process_document.delay")
     def test_upload_creates_pending_document(self, enqueue):
         upload = SimpleUploadedFile("mehnat.pdf", PDF, content_type="application/pdf")
